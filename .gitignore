@@ -1,0 +1,4 @@
+.DS_Store
+.claude/
+reference_images/
+node_modules/

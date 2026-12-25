@@ -1,0 +1,15 @@
+{
+  "imports": {
+    "three": "npm:three@0.170.0",
+    "three/addons/": "npm:/three@0.170.0/examples/jsm/",
+    "pdf-lib": "npm:/pdf-lib@1.17.1/dist/pdf-lib.esm.js",
+    "@std/assert": "jsr:@std/assert@1"
+  },
+  "tasks": {
+    "test": "deno test --parallel --allow-read tests/",
+    "build": "deno run --allow-read --allow-write --allow-run --allow-env build.js"
+  },
+  "nodeModulesDir": "none",
+  "fmt": { "lineWidth": 100 },
+  "lint": { "rules": { "include": ["no-undef"], "exclude": ["no-window"] } }
+}

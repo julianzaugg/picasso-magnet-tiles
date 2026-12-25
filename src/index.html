@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Magnet tile workshop</title>
+    <meta
+      name="claude:search"
+      content="A 3D workshop for magnetic building tiles and marble runs. Pick a ready-made design, have a random one invented, or snap tiles, tubes and funnels together yourself, then follow it step by step and roll marbles through it. Counts the pieces in two 100-piece boxes. Bright translucent tiles on a play mat, like a virtual magnet tile or marble run builder."
+    >
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+      /*STYLE*/
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Magnet tile workshop</h1>
+      <nav role="tablist" aria-label="Workshop">
+        <button role="tab" id="tab-ideas" data-tab="ideas">Ideas</button>
+        <button role="tab" id="tab-build" data-tab="build">Build</button>
+        <button role="tab" id="tab-saved" data-tab="saved">Saved</button>
+      </nav>
+    </header>
+    <main>
+      <aside>
+        <section id="ideas" role="tabpanel" aria-labelledby="tab-ideas">
+          <form id="invent">
+            <h2>Invent something new</h2>
+            <fieldset>
+              <legend>What kind?</legend>
+              <div class="seg" id="themes"></div>
+            </fieldset>
+            <fieldset>
+              <legend>How big?</legend>
+              <div class="seg" id="sizes"></div>
+            </fieldset>
+            <button class="go" id="surprise">Surprise me</button>
+          </form>
+          <h2>Ready to build</h2>
+          <div id="gallery"></div>
+        </section>
+        <section id="build" role="tabpanel" aria-labelledby="tab-build" hidden>
+          <div class="row">
+            <h2>Pieces left</h2>
+            <button id="boxes-open" class="link">My boxes</button>
+          </div>
+          <div id="palette"></div>
+          <h2>Colour</h2>
+          <div id="swatches"></div>
+          <h2>Tools</h2>
+          <div class="seg" id="tools"></div>
+          <p id="tool-help" class="hint"></p>
+        </section>
+        <section id="saved" role="tabpanel" aria-labelledby="tab-saved" hidden>
+          <form id="save-form">
+            <label for="save-name">Name this build</label>
+            <div class="row">
+              <input id="save-name" maxlength="40" autocomplete="off"><button class="go">
+                Save
+              </button>
+            </div>
+          </form>
+          <div id="saves"></div>
+          <h2>Export this build</h2>
+          <div class="seg">
+            <button id="export-pdf">PDF</button><button id="export-picture">Picture</button><button id="export-file">Design file</button>
+          </div>
+          <p class="hint">
+            The PDF has a picture, the pieces you need and every step, ready to print. The design file can be opened again here or on another computer.
+          </p>
+          <h2>Import</h2>
+          <button id="import-open">Open a design file</button>
+          <input type="file" id="import-file" accept=".json,application/json" hidden>
+        </section>
+      </aside>
+      <div id="stage">
+        <canvas id="view" aria-label="3D view of the build"></canvas>
+        <div id="top">
+          <div id="title">
+            <strong id="name"></strong><button id="status" type="button"></button>
+          </div>
+          <div class="bar">
+            <button id="undo">Undo</button>
+            <button id="redo">Redo</button>
+            <button id="fit">Centre</button>
+            <button id="clear">Clear</button>
+          </div>
+        </div>
+        <div id="toast" role="status" aria-live="polite"></div>
+        <div id="placer" hidden>
+          <button id="turn">Turn <kbd>R</kbd></button>
+          <button id="flip">Other edge <kbd>F</kbd></button>
+          <button id="place" class="go">Place</button>
+        </div>
+        <div id="bottom">
+          <button id="marble">Drop a marble</button>
+          <button id="steps-open" class="go">Build it step by step</button>
+        </div>
+        <div id="steps" hidden>
+          <div class="row">
+            <strong id="step-title"></strong><button id="steps-close" class="link">Finish</button>
+          </div>
+          <div id="step-pieces"></div>
+          <div class="row">
+            <button id="prev">Back</button><input
+              type="range"
+              id="step-range"
+              min="1"
+              aria-label="Step"
+            ><button id="next" class="go">Next</button>
+          </div>
+        </div>
+      </div>
+    </main>
+    <dialog id="boxes">
+      <form method="dialog">
+        <h2>What is in my boxes</h2>
+        <p class="hint">
+          Designs only use what you have. Lost a piece, or found the wrong count? Change the
+          numbers.
+        </p>
+        <div id="box-toggles"></div>
+        <div id="counts"></div>
+        <div class="row">
+          <button type="button" id="counts-reset">Reset counts</button>
+          <button class="go">Done</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="ask">
+      <form method="dialog">
+        <p id="ask-text"></p>
+        <div class="row">
+          <button value="no">Cancel</button>
+          <button value="yes" class="go" id="ask-yes"></button>
+        </div>
+      </form>
+    </dialog>
+    <script type="module">
+      /*SCRIPT*/
+    </script>
+  </body>
+</html>

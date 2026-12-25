@@ -1,0 +1,60 @@
+# Magnet tile workshop
+
+A 3D app for designing builds with two PicassoTiles boxes: the 100-piece Magnetic Tiles (PT100) and the 100-piece Marble Run (PTG100).
+It runs entirely in your browser, with no server and no internet connection.
+
+## Use it
+
+Double-click `magnet-tiles.html`.
+
+- **Ideas**: open a ready-made design, or press "Surprise me" to invent a marble run, castle, city or flat pattern from the pieces you own.
+- **Build**: pick a piece, point at an edge, a ring tile or the mat, and click to snap it in. Press R to turn it and F to use a different edge.
+- **Saved**: keep builds in this browser, export them, or import a design file.
+- **Build it step by step**: follow a design a few pieces at a time.
+- **Drop a marble**: watch it roll through the tubes.
+
+### Export formats
+
+| Format | Use |
+| --- | --- |
+| PDF | Printable build sheet with a picture, the pieces needed and every step |
+| Picture | PNG of the finished build |
+| Design file | `.tiles.json`, which can be imported again to keep editing |
+
+Saved builds live in one browser's storage, so export a design file for anything you want to keep for good.
+
+## Piece counts
+
+The counts come from the manufacturer's page (PT100) and retailers' "in the box" lists (PTG100).
+If your boxes differ, change the numbers under Build, "My boxes".
+
+## Limits
+
+The balance check compares the centre of mass with the footprint.
+It does not model magnet strength, so tall or long builds may need a helping hand.
+Tube sizes are inferred from the instruction booklet: a slope spans two tiles and drops one.
+
+## Develop
+
+Needs [Deno](https://deno.com) 2.4 or later.
+
+```bash
+deno task test
+```
+
+```bash
+deno task build
+```
+
+`deno task build` bundles `src/` into `magnet-tiles.html`, which is committed so the app works straight from a clone.
+
+| File | Role |
+| --- | --- |
+| `src/pieces.js` | Piece shapes, colours and box contents |
+| `src/geometry.js` | Snapping, clashes, balance and build order |
+| `src/generate.js` | Random designs |
+| `src/designs.js`, `src/marble-designs.js` | Gallery designs |
+| `src/marble.js` | Marble path |
+| `src/view.js` | 3D rendering |
+| `src/sheet.js`, `src/file.js` | PDF and design files |
+| `src/main.js` | User interface |
