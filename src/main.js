@@ -26,7 +26,7 @@ import {
 } from "./geometry.js";
 import { decodeDesign, encodeDesign } from "./file.js";
 import { icon } from "./icons.js";
-import { joint, play, setMuted, tick } from "./sound.js";
+import { joint, play, setMuted, tick, wake } from "./sound.js";
 import { buildSheet } from "./sheet.js";
 import { makeSteps, plural, tally } from "./steps.js";
 import { DESIGNS } from "./designs.js";
@@ -1002,6 +1002,9 @@ function toggleSound() {
   play("snap");
 }
 $("sound").onclick = toggleSound;
+for (const press of ["pointerdown", "pointerup", "touchend", "click", "keydown"]) {
+  addEventListener(press, wake, true);
+}
 drawSound();
 new MutationObserver(retheme).observe(document.documentElement, {
   attributeFilter: ["data-theme"],

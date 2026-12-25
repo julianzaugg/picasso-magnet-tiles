@@ -22,6 +22,22 @@ function ready() {
   return true;
 }
 
+/**
+ * Call on every click, tap and key press. Safari only lets sound start from one of those (a drag's
+ * movement does not count), and it can leave a page silent after a pause or a change of speakers.
+ */
+let seen = null; // {time, at}: the audio clock at the last press
+export function wake() {
+  const now = performance.now();
+  if (ctx && seen && now - seen.at > 600 && ctx.currentTime === seen.time) {
+    // The clock has not moved since the last press, so this context is stuck: start afresh.
+    ctx.close().catch(() => {});
+    ctx = null;
+  }
+  if (!ready()) return;
+  if (!seen || now - seen.at > 600) seen = { time: ctx.currentTime, at: now };
+}
+
 /** A gain that jumps to `peak` and dies away over `len` seconds. */
 function fade(at, peak, len) {
   const g = ctx.createGain();
