@@ -418,15 +418,18 @@ export class Stage {
     for (let i = 0; i < 8; i++) {
       lead.push({ p: from.clone().lerp(run.start.p, i / 8), v: 1 + i * 0.25 });
     }
-    this.balls.push({ m, pts: [...lead, ...run.points], i: 0, s: 0, hold: 2.5, onEnd });
+    this.balls.push({ m, pts: [...lead, ...run.points], i: 0, s: 0, knock: 0.9, hold: 2.5, onEnd });
     this.dirty = true;
   }
   roll(dt) {
     this.dirty = true;
-    const speeds = this.balls.filter((b) => b.i < b.pts.length - 1).map((b) => b.pts[b.i].v);
-    this.onRoll?.(Math.max(0, ...speeds));
     for (const b of [...this.balls]) {
       let move = dt * Math.min(0.6 + b.pts[b.i].v * 0.55, 4.2);
+      // Knock every so often along the track, unevenly, as a real marble does.
+      if (b.i < b.pts.length - 1 && (b.knock -= move) < 0) {
+        b.knock = 0.22 + Math.random() * 0.3;
+        this.onTick?.(b.pts[b.i].v);
+      }
       while (b.i < b.pts.length - 1) {
         const seg = b.pts[b.i].p.distanceTo(b.pts[b.i + 1].p);
         if (b.s + move < seg) {
@@ -436,6 +439,7 @@ export class Stage {
         move -= seg - b.s;
         b.s = 0;
         b.i++;
+        if (b.pts[b.i].joint) this.onJoint?.(b.pts[b.i].v);
       }
       const a = b.pts[b.i].p;
       const n = b.pts[b.i + 1]?.p;
@@ -454,7 +458,6 @@ export class Stage {
     }
   }
   clearMarbles() {
-    this.onRoll?.(0);
     this.marbles.clear();
     this.balls = [];
     this.dirty = true;

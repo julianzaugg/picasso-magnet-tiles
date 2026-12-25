@@ -93,3 +93,8 @@ Deno.test("a placed piece can be turned through every option and back", () => {
   }
   assert(checked > 30, `only ${checked} checked`);
 });
+
+Deno.test("a marble run marks one joint per tube, for the sounds", () => {
+  const r = bestRun(DESIGNS.find((d) => d.id === "rapids").make());
+  assertEquals(r.points.filter((p) => p.joint).length, r.tubes);
+});

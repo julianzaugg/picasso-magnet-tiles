@@ -25,7 +25,7 @@ import {
 } from "./geometry.js";
 import { decodeDesign, encodeDesign } from "./file.js";
 import { icon } from "./icons.js";
-import { play, roll, setMuted } from "./sound.js";
+import { joint, play, setMuted, tick } from "./sound.js";
 import { buildSheet } from "./sheet.js";
 import { makeSteps, tally } from "./steps.js";
 import { DESIGNS } from "./designs.js";
@@ -573,7 +573,8 @@ $("step-range").oninput = (e) => setStep(+e.target.value);
 // ---------- marbles ----------
 
 let ball = 0;
-stage.onRoll = roll;
+stage.onTick = tick;
+stage.onJoint = joint;
 $("marble").onclick = () => {
   if (!run) return;
   const end = {

@@ -55,7 +55,9 @@ export function trace(pieces, piece, k, index = portIndex(pieces)) {
       e = Math.min(e, 2.5) + 0.6;
     }
     const path = cur.k === 0 ? w.path : [...w.path].reverse();
+    const entry = points.length;
     for (const p of path) if (!step(p)) return done("stuck");
+    points[entry].joint = true;
     const exit = w.ports[1 - cur.k];
     if (blockedBy(pieces, exit.p)) return done("blocked");
     const next = index.get(key(exit.p)).find((n) => n.piece !== cur.piece);

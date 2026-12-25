@@ -4,7 +4,6 @@ const { AudioContext } = globalThis;
 let ctx = null;
 let out = null;
 let hiss = null; // a second of white noise, reused everywhere
-let rolling = null;
 let muted = false;
 
 /** Browsers only allow sound after a tap or key press, so start on first use. */
@@ -85,26 +84,24 @@ export function play(name) {
   if (ready()) SOUNDS[name](ctx.currentTime + 0.005);
 }
 
-/** Rumble of a rolling marble. Speed 0 is silence. */
-export function roll(speed) {
-  if (!speed && !rolling) return;
-  if (speed && !ready()) return;
-  if (!rolling) {
-    const s = ctx.createBufferSource();
-    s.buffer = hiss;
-    s.loop = true;
-    const f = ctx.createBiquadFilter();
-    f.type = "bandpass";
-    f.Q.value = 0.9;
-    const g = ctx.createGain();
-    g.gain.value = 0;
-    s.connect(f).connect(g).connect(out);
-    s.start();
-    rolling = { f, g };
-  }
-  const t = ctx.currentTime;
-  rolling.g.gain.setTargetAtTime(speed ? Math.min(0.1 + speed * 0.09, 0.6) : 0, t, 0.05);
-  if (speed) rolling.f.frequency.setTargetAtTime(260 + speed * 130, t, 0.08);
+/** One tiny knock of a marble on plastic; faster marbles knock harder and brighter. */
+export function tick(speed) {
+  if (!ready()) return;
+  const t = ctx.currentTime + 0.003;
+  const force = Math.min(speed / 7, 1);
+  const pitch = (1500 + 900 * force) * (0.88 + Math.random() * 0.24);
+  tone(t, pitch, pitch * 0.9, 0.05 + 0.08 * force, 0.022);
+  tap(t, pitch * 2, 0.06 + 0.12 * force, 0.008);
+}
+
+/** The hollow "tok" of crossing from one tube into the next. */
+export function joint(speed) {
+  if (!ready()) return;
+  const t = ctx.currentTime + 0.003;
+  const force = 0.5 + 0.5 * Math.min(speed / 7, 1);
+  const pitch = 760 * (0.92 + Math.random() * 0.16);
+  tone(t, pitch, pitch * 0.72, 0.34 * force, 0.055, "triangle");
+  tap(t, 2600, 0.3 * force, 0.012);
 }
 
 export function setMuted(on) {
