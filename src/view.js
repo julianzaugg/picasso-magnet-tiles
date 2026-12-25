@@ -3,13 +3,16 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { COLOURS, PIECES } from "./pieces.js";
+import { COLOURS, PIECES, standsUp } from "./pieces.js";
 import { BOWL, chuteLine, tubePath, world } from "./geometry.js";
 
 const { devicePixelRatio, document, getComputedStyle, ResizeObserver } = globalThis;
 
 const THICK = 0.075;
 const TUBE_R = 0.26;
+const COLLAR_R = 0.37;
+// Ring tiles have eight small sockets around the hole; pipe pegs click into them.
+export const SOCKETS = { at: 0.32, r: 0.034, count: 8 };
 export const SEAT = 0.055; // tubes stop this far short of the tile centre, where their end ring sits
 
 // ---------- geometry ----------
@@ -46,24 +49,39 @@ function slab(outer, holes, depth, bevel = 0) {
   g.translate(0, 0, -(depth - 2 * bevel) / 2);
   return g;
 }
-const circle = (r) => new THREE.Path().absarc(0, 0, r, 0, Math.PI * 2, true);
+const circle = (r, x = 0, y = 0) => new THREE.Path().absarc(x, y, r, 0, Math.PI * 2, true);
 
 function panelGeometry(t) {
   const { poly, hole } = PIECES[t];
   const rim = 0.085;
   const inner = inset(poly, rim);
   const frame = [slab(inset(poly, 0.018), [new THREE.Path(vec2(inner))], THICK, 0.008)];
-  const glass = slab(inner, hole ? [circle(hole)] : [], 0.03);
+  const sockets = hole
+    ? Array.from({ length: SOCKETS.count }, (_, i) => {
+      const a = (i / SOCKETS.count) * Math.PI * 2;
+      return [SOCKETS.at * Math.cos(a), SOCKETS.at * Math.sin(a)];
+    })
+    : [];
+  const holes = hole ? [circle(hole), ...sockets.map(([x, y]) => circle(SOCKETS.r, x, y))] : [];
+  const glass = slab(inner, holes, 0.03);
   if (hole) {
-    const lip = new THREE.Shape().absarc(0, 0, hole + 0.045, 0, Math.PI * 2);
-    lip.holes.push(circle(hole));
-    const g = new THREE.ExtrudeGeometry(lip, {
-      depth: 0.055,
-      bevelEnabled: false,
-      curveSegments: 28,
-    });
-    g.translate(0, 0, -0.0275);
-    frame.push(g);
+    // Raised rings: round the hole, round the outside of the sockets, and round each socket.
+    const band = (r, width, x = 0, y = 0, depth = 0.055) => {
+      const s = new THREE.Shape().absarc(x, y, r + width, 0, Math.PI * 2);
+      s.holes.push(circle(r, x, y));
+      const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: 28 });
+      return g.translate(0, 0, -depth / 2);
+    };
+    frame.push(band(hole, 0.022), band(0.366, 0.011, 0, 0, 0.045));
+    for (const [x, y] of sockets) frame.push(band(SOCKETS.r, 0.013, x, y));
+    // Rivets at the corners and edge middles.
+    for (const x of [-0.455, 0, 0.455]) {
+      for (const y of [-0.455, 0, 0.455]) {
+        if (!x && !y) continue;
+        const rivet = new THREE.CylinderGeometry(0.024, 0.024, THICK + 0.008, 16);
+        frame.push(rivet.rotateX(Math.PI / 2).translate(x, y, 0));
+      }
+    }
   } else if (t === "large") {
     for (const w of [[1.8, 0.03], [0.03, 1.8]]) {
       frame.push(new THREE.BoxGeometry(w[0], w[1], 0.045));
@@ -200,20 +218,61 @@ function beside(path, distance) {
   });
 }
 
-function tubeGeometry(t) {
-  const frame = [];
+/** Collar and pegs on the end of a pipe: a flat plate that lies against a ring tile. */
+function collar(port, whole) {
+  const d = new THREE.Vector3(...port.d);
+  const side = new THREE.Vector3(0, 0, 1);
+  const up = side.clone().cross(d);
+  if (up.y < 0) up.negate();
+  const at = (r, a, depth) =>
+    new THREE.Vector3(...port.p).addScaledVector(d, -depth)
+      .addScaledVector(side, r * Math.cos(a)).addScaledVector(up, r * Math.sin(a));
+  const out = [];
+  for (const turn of whole ? [Math.PI, 0] : [Math.PI]) {
+    // Plate: a flat half ring around the mouth.
+    const gap = 0.015;
+    const plate = new THREE.Shape();
+    plate.absarc(0, 0, COLLAR_R, turn + gap, turn + Math.PI - gap, false);
+    plate.absarc(0, 0, TUBE_R - 0.008, turn + Math.PI - gap, turn + gap, true);
+    const g = new THREE.ExtrudeGeometry(plate, {
+      depth: 0.02,
+      bevelEnabled: false,
+      curveSegments: 28,
+    });
+    g.translate(0, 0, -0.01);
+    const normal = side.clone().cross(up);
+    g.applyMatrix4(new THREE.Matrix4().makeBasis(side, up, normal).setPosition(at(0, 0, SEAT)));
+    out.push(g);
+    // Two pairs of little pegs that click into the ring tile.
+    for (const spot of [0.25, 0.75]) {
+      for (const nudge of [-0.055, 0.055]) {
+        const peg = new THREE.CapsuleGeometry(0.01, 0.03, 4, 8);
+        peg.applyQuaternion(
+          new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d),
+        );
+        const p = at(SOCKETS.at, turn + Math.PI * spot + nudge, 0.028);
+        out.push(peg.translate(p.x, p.y, p.z));
+      }
+    }
+  }
+  return out;
+}
+
+/** `gutter` draws a straight pipe as the single open half it is when lying flat. */
+function tubeGeometry(t, gutter) {
   const Z = new THREE.Vector3(0, 0, 1);
+  const { ports } = PIECES[t];
+  const whole = t !== "slope" && t !== "funnel" && !gutter;
+  const frame = [];
   let glass;
-  const flange = (port) => {
-    const g = new THREE.TorusGeometry(TUBE_R, 0.024, 12, 56);
-    const d = new THREE.Vector3(...port.d);
-    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(Z, d));
-    const p = new THREE.Vector3(...port.p).addScaledVector(d, -SEAT);
-    g.translate(p.x, p.y, p.z);
-    frame.push(g);
-  };
-  PIECES[t].ports.forEach(flange);
-  const bead = (points) => sweep(points, 0.02, 0, Math.PI * 2, new THREE.Vector3(0, 1, 0), 10);
+  const bead = (points, r) => sweep(points, r, 0, Math.PI * 2, new THREE.Vector3(0.01, 1, 0), 10);
+  frame.push(...collar(ports[0], whole));
+  if (t === "funnel") {
+    // The tray's hole has a plain round lip that sits in the ring tile below.
+    const lip = new THREE.TorusGeometry(TUBE_R, 0.02, 12, 56);
+    lip.rotateX(Math.PI / 2);
+    frame.push(lip.translate(0, SEAT, 0));
+  } else frame.push(...collar(ports[1], whole));
   if (t === "funnel") {
     // One moulded piece: bowl and chute are each trimmed exactly where they enter the other,
     // so the wall opens into the chute and a single rim follows both.
@@ -246,18 +305,22 @@ function tubeGeometry(t) {
       const a = from + ((to - from) * i) / 199;
       return new THREE.Vector3(rimR * Math.cos(a), 0.5, rimR * Math.sin(a));
     });
-    frame.push(bead([...corners[1].edge, ...round.slice(1, -1), ...corners[0].edge.toReversed()]));
+    frame.push(
+      bead([...corners[1].edge, ...round.slice(1, -1), ...corners[0].edge.toReversed()], 0.014),
+    );
     for (const { corner } of corners) {
-      const joint = new THREE.SphereGeometry(0.02, 16, 12);
+      const joint = new THREE.SphereGeometry(0.014, 16, 12);
       frame.push(joint.translate(corner.x, corner.y, corner.z));
     }
-  } else if (t === "slope") {
-    // A half pipe, open along the top, with a rounded lip on each edge.
-    const path = seat(t, tubePath(t));
-    glass = [sweep(path, TUBE_R, Math.PI, Math.PI * 2, Z, 30, squareEnds(t))];
-    for (const side of [1, -1]) frame.push(bead(beside(path, side * TUBE_R)));
   } else {
-    glass = [sweep(seat(t, tubePath(t)), TUBE_R, 0, Math.PI * 2, Z, 40, squareEnds(t))];
+    // Halves are split along the plane the pipe bends in. Their edges show as fine lines.
+    const path = seat(t, tubePath(t));
+    glass = [
+      sweep(path, TUBE_R, Math.PI, Math.PI * (whole ? 3 : 2), Z, whole ? 48 : 28, squareEnds(t)),
+    ];
+    for (const side of [1, -1]) {
+      frame.push(bead(path.map((p) => p.clone().addScaledVector(Z, side * TUBE_R)), 0.009));
+    }
   }
   return { frame: merge(frame), glass: merge(glass) };
 }
@@ -307,18 +370,23 @@ function material(role, colour, look) {
 
 export function pieceMesh(piece, look = "solid") {
   const g = new THREE.Group();
-  const parts = geo(piece.t);
+  // A straight pipe lying flat is one half with its open side up.
+  const gutter = (piece.t === "long" || piece.t === "short") && !standsUp(piece);
+  const parts = geo(piece.t, gutter);
+  const q = new THREE.Quaternion().fromArray(piece.q).normalize();
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q.clone().invert());
   for (const role of ["frame", "dark", "glass"]) {
     if (!parts[role]) continue;
     const m = new THREE.Mesh(parts[role], material(role, piece.c, look));
     m.userData.role = role;
+    if (gutter) m.rotation.x = Math.atan2(up.z, up.y);
     m.castShadow = look !== "ghost";
     m.receiveShadow = role === "frame";
     m.renderOrder = role === "glass" ? 2 : 1;
     g.add(m);
   }
   g.position.fromArray(piece.p);
-  g.quaternion.fromArray(piece.q).normalize();
+  g.quaternion.copy(q);
   g.userData.piece = piece;
   return g;
 }

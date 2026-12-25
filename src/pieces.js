@@ -36,27 +36,27 @@ export const PIECES = {
     poly: [[-0.5, 0], [0.5, 0], [0, TALL]],
     area: TALL / 2,
   },
-  ring: { name: "Ring tile", kind: "panel", poly: square(0.5), area: 0.7, hole: 0.3 },
+  ring: { name: "Ring tile", kind: "panel", poly: square(0.5), area: 0.7, hole: 0.24 },
   long: {
-    name: "Long tube",
+    name: "Long half pipe",
     kind: "tube",
     ports: [{ p: [-1, 0, 0], d: [-1, 0, 0] }, { p: [1, 0, 0], d: [1, 0, 0] }],
     mass: 1,
   },
   short: {
-    name: "Short tube",
+    name: "Short half pipe",
     kind: "tube",
     ports: [{ p: [-0.5, 0, 0], d: [-1, 0, 0] }, { p: [0.5, 0, 0], d: [1, 0, 0] }],
     mass: 0.5,
   },
   elbow: {
-    name: "Quarter bend",
+    name: "Bend half",
     kind: "tube",
     ports: [{ p: [0, 0.5, 0], d: [0, 1, 0] }, { p: [0.5, 0, 0], d: [1, 0, 0] }],
     mass: 0.5,
   },
   uturn: {
-    name: "U-turn",
+    name: "U-turn half",
     kind: "tube",
     ports: [{ p: [0, -0.5, 0], d: [-1, 0, 0] }, { p: [0, 0.5, 0], d: [-1, 0, 0] }],
     mass: 0.8,
@@ -106,9 +106,23 @@ export function boxTotals(enabled = ["pt100", "ptg100"]) {
   return out;
 }
 
+/** Straight pipes standing on end, like support columns. */
+export function standsUp({ t, q }) {
+  return (t === "long" || t === "short") && Math.abs(q[0] * q[1] + q[2] * q[3]) > 0.35;
+}
+
+/**
+ * How many moulded parts a placed piece takes. Pipes come as halves: columns, bends and U-turns
+ * clip two together, while a pipe lying flat is a single half used as an open gutter.
+ */
+export function parts(piece) {
+  return piece.t === "elbow" || piece.t === "uturn" || standsUp(piece) ? 2 : 1;
+}
+export const countParts = (pieces) => pieces.reduce((n, p) => n + parts(p), 0);
+
 export function countPieces(pieces) {
   const out = Object.fromEntries(TYPES.map((t) => [t, 0]));
-  for (const p of pieces) out[p.t]++;
+  for (const p of pieces) out[p.t] += parts(p);
   return out;
 }
 

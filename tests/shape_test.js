@@ -1,6 +1,6 @@
-import { assert, assertAlmostEquals } from "@std/assert";
-import { PIECES } from "../src/pieces.js";
-import { geo, SEAT } from "../src/view.js";
+import { assert, assertAlmostEquals, assertEquals } from "@std/assert";
+import { parts, PIECES } from "../src/pieces.js";
+import { geo, SEAT, SOCKETS } from "../src/view.js";
 
 /** Furthest a mesh reaches out of a port, measured along the port's direction. */
 function reach(geometry, { p, d }) {
@@ -15,14 +15,25 @@ function reach(geometry, { p, d }) {
 
 const tubes = Object.entries(PIECES).filter(([, d]) => d.kind === "tube");
 
-Deno.test("plastic stops exactly at the end ring on every tube", () => {
+Deno.test("plastic stops at the collar, and only the pegs reach into the tile", () => {
   for (const [t, { ports }] of tubes) {
-    for (const port of ports) {
-      assertAlmostEquals(reach(geo(t).glass, port), -SEAT, 0.001, `${t} plastic`);
-      const ring = reach(geo(t).frame, port);
-      assert(ring > -SEAT && ring < 0, `${t} ring reaches ${ring}`);
+    for (const gutter of t === "long" || t === "short" ? [false, true] : [false]) {
+      for (const port of ports) {
+        assertAlmostEquals(reach(geo(t, gutter).glass, port), -SEAT, 0.001, `${t} plastic`);
+        const tip = reach(geo(t, gutter).frame, port);
+        assert(tip > -SEAT && tip < 0.001, `${t} pegs reach ${tip}`);
+      }
     }
   }
+});
+
+Deno.test("pipes are counted in halves", () => {
+  const X = [0, 0, 0, 1];
+  const up = [0, 0, Math.SQRT1_2, Math.SQRT1_2];
+  assertEquals(parts({ t: "long", q: X }), 1);
+  assertEquals(parts({ t: "long", q: up }), 2);
+  assertEquals(parts({ t: "elbow", q: X }), 2);
+  assertEquals(parts({ t: "slope", q: X }), 1);
 });
 
 Deno.test("slopes are half pipes", () => {
@@ -46,4 +57,29 @@ Deno.test("the funnel wall runs all the way round, with no gaps", () => {
     }
   }
   assert(angles.size >= 58, `wall covers only ${angles.size} of 60 sectors`);
+});
+
+Deno.test("every pipe peg lands inside a ring tile socket", () => {
+  for (const [t, { ports }] of tubes) {
+    for (const { p, d } of ports) {
+      const a = geo(t).frame.attributes.position;
+      let pegs = 0;
+      for (let i = 0; i < a.count; i++) {
+        const v = [a.getX(i) - p[0], a.getY(i) - p[1], a.getZ(i) - p[2]];
+        const out = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
+        if (out < -0.03 || Math.hypot(...v) > 0.5) continue;
+        // Position across the tile face: z, and whichever of x or y the pipe does not point along.
+        const across = d[0] ? v[1] : v[0];
+        const step = (Math.PI * 2) / SOCKETS.count;
+        const a0 = Math.round(Math.atan2(across, v[2]) / step) * step;
+        const miss = Math.hypot(
+          v[2] - SOCKETS.at * Math.cos(a0),
+          across - SOCKETS.at * Math.sin(a0),
+        );
+        assert(miss < SOCKETS.r, `${t}: peg misses its socket by ${miss - SOCKETS.r}`);
+        pegs++;
+      }
+      assert(pegs > 0 || t === "funnel", `${t} has no pegs`);
+    }
+  }
 });

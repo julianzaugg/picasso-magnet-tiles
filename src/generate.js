@@ -79,9 +79,10 @@ function walk(R, stock, size) {
     const shorts = c.y % 2;
     const under = key(v3(c.x + 0.5, c.y, c.z + 0.5));
     const need = 1 + longs + shorts - (rings.has(under) ? 1 : 0);
-    if (left.long < longs || left.short < shorts || left.ring < need) return false;
-    left.long -= longs;
-    left.short -= shorts;
+    // Each column section is two halves clipped together.
+    if (left.long < 2 * longs || left.short < 2 * shorts || left.ring < need) return false;
+    left.long -= 2 * longs;
+    left.short -= 2 * shorts;
     left.ring -= need;
     const n = b.pieces.length;
     b.column([col(), col(), col()], c.x, c.y, c.z);
@@ -99,8 +100,8 @@ function walk(R, stock, size) {
   // The marble drops into a bend at the top of the first tower.
   let d = R.pick(HEADINGS);
   let cell = v3(0, top, 0);
-  if (left.elbow < 1) return null;
-  left.elbow--;
+  if (left.elbow < 2) return null;
+  left.elbow -= 2;
   claim([cell]);
   b.elbow(col(), cell, UP, d);
   if (!ring(cell, d) || !support(cell)) return null;
@@ -158,7 +159,7 @@ function walk(R, stock, size) {
         nextD = R.pick([d, side]);
         used = [...around, under];
         nextCell = at(under, nextD);
-        need = { funnel: 1, elbow: 1 };
+        need = { funnel: 1, elbow: 2 };
         stand = under;
         place = () => {
           b.funnel(col(), cell, d);
@@ -168,27 +169,27 @@ function walk(R, stock, size) {
         used = [cell, lower];
         nextD = d.clone().negate();
         nextCell = at(lower, nextD);
-        need = { uturn: 1 };
+        need = { uturn: 2 };
         place = () => b.uturn(col(), cell, d, DOWN);
       } else if (k === "uflat") {
         const beside = at(cell, side);
         used = [cell, beside];
         nextD = d.clone().negate();
         nextCell = at(beside, nextD);
-        need = { uturn: 1 };
+        need = { uturn: 2 };
         place = () => b.uturn(col(), cell, d, side);
       } else if (k === "bend") {
         used = [cell];
         nextD = side;
         nextCell = at(cell, side);
-        need = { elbow: 1 };
+        need = { elbow: 2 };
         stand = cell;
         place = () => b.elbow(col(), cell, d.clone().negate(), side);
       } else if (k === "drop") {
         used = [cell, lower];
         nextD = R.pick([d, side]);
         nextCell = at(lower, nextD);
-        need = { elbow: 2 };
+        need = { elbow: 4 };
         stand = lower;
         place = () => {
           b.elbow(col(), cell, d.clone().negate(), DOWN);

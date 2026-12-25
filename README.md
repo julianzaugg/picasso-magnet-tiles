@@ -36,6 +36,7 @@ If your boxes differ, change the numbers under Build, "My boxes".
 
 The balance check compares the centre of mass with the footprint.
 It does not model magnet strength, so tall or long builds may need a helping hand.
+Pipes come as halves: columns, bends and U-turns use two each, while a pipe lying flat is a single open half.
 Tube sizes are inferred from the instruction booklet: a slope spans two tiles and drops one.
 
 ## Develop

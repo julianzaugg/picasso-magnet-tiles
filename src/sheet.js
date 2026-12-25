@@ -1,7 +1,7 @@
 // Printable build sheet: picture, shopping list and every step, on A4.
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import { iconLayers } from "./icons.js";
-import { COLOURS, countPieces, PIECES, TYPES } from "./pieces.js";
+import { COLOURS, countParts, countPieces, PIECES, TYPES } from "./pieces.js";
 import { makeSteps, tally } from "./steps.js";
 
 const [W, H] = [595.28, 841.89];
@@ -43,7 +43,7 @@ export async function buildSheet(name, pieces, picture) {
   let size = 30;
   while (bold.widthOfTextAtSize(title, size) > W - 2 * M) size--;
   page.drawText(title, { x: M, y: H - M - 24, size, font: bold, color: INK });
-  page.drawText(`${pieces.length} pieces, ${steps.length} steps`, {
+  page.drawText(`${countParts(pieces)} pieces, ${steps.length} steps`, {
     x: M,
     y: H - M - 44,
     size: 12,

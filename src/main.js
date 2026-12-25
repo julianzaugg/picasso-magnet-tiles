@@ -5,6 +5,7 @@ import {
   COLOUR_NAMES,
   colourName,
   COLOURS,
+  countParts,
   countPieces,
   PIECES,
   shortfall,
@@ -27,7 +28,7 @@ import { decodeDesign, encodeDesign } from "./file.js";
 import { icon } from "./icons.js";
 import { joint, play, setMuted, tick } from "./sound.js";
 import { buildSheet } from "./sheet.js";
-import { makeSteps, tally } from "./steps.js";
+import { makeSteps, plural, tally } from "./steps.js";
 import { DESIGNS } from "./designs.js";
 import { nameFor, THEMES } from "./generate.js";
 import { Stage } from "./view.js";
@@ -165,7 +166,7 @@ function problems() {
   if (short.length) {
     out.push(
       `needs ${
-        short.map(([t, n]) => `${n} more ${PIECES[t].name.toLowerCase()}${n > 1 ? "s" : ""}`).join(
+        short.map(([t, n]) => `${n} more ${plural(PIECES[t].name.toLowerCase(), n)}`).join(
           ", ",
         )
       }`,
@@ -183,7 +184,7 @@ function problems() {
 
 function drawStatus() {
   const s = $("status");
-  const n = state.pieces.length;
+  const n = countParts(state.pieces);
   const bad = problems();
   s.className = !n ? "empty" : bad.length ? "bad" : "";
   const text = !n
@@ -299,7 +300,14 @@ function hover(x, y) {
   drawGhost();
 }
 const noneLeft = () => countPieces(state.pieces)[state.held] >= stock()[state.held];
-const usedUp = (t) => toast(`You have used every ${PIECES[t].name.toLowerCase()} in your boxes.`);
+const usedUp = (t) => {
+  const left = stock()[t] - countPieces(state.pieces)[t];
+  toast(
+    left > 0
+      ? "Two halves clip together here, and you only have one left."
+      : `You have used every ${PIECES[t].name.toLowerCase()} in your boxes.`,
+  );
+};
 
 function drawGhost() {
   const s = state.snaps[state.at];
@@ -712,7 +720,7 @@ function drawGallery() {
     }">${d.img ? `<img src="${d.img}" alt="">` : `<span class="blank"></span>`}<b>${
       esc(d.name)
     }</b><small>${
-      short ? "Needs more pieces" : `${d.level}, ${d.pieces.length} pieces`
+      short ? "Needs more pieces" : `${d.level}, ${countParts(d.pieces)} pieces`
     }</small></button>`;
   }).join("");
 }
@@ -730,9 +738,9 @@ function drawSaves() {
     ? state.saves.map((s, i) =>
       `<div class="saved"><button class="card" data-open="${i}"><img src="${
         esc(s.img)
-      }" alt=""><b>${
-        esc(s.name)
-      }</b><small>${s.pieces.length} pieces</small></button><button class="link" data-del="${i}">Delete</button></div>`
+      }" alt=""><b>${esc(s.name)}</b><small>${
+        countParts(s.pieces)
+      } pieces</small></button><button class="link" data-del="${i}">Delete</button></div>`
     ).join("")
     : `<p class="hint">Nothing saved yet. Builds are kept in this browser.</p>`;
 }
