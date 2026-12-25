@@ -176,7 +176,9 @@ const mats = new Map();
 function material(role, colour, look) {
   const id = `${role}/${colour}/${look}`;
   if (mats.has(id)) return mats.get(id);
-  const base = new THREE.Color(role === "dark" ? "#2a2730" : COLOURS[colour]);
+  const base = new THREE.Color(
+    role === "dark" ? (look === "lit" ? "#ffffff" : "#2a2730") : COLOURS[colour],
+  );
   if (look === "pale") base.lerp(new THREE.Color("#ffffff"), 0.5);
   const ghost = look === "ghost";
   const m = new THREE.MeshStandardMaterial({
@@ -195,7 +197,8 @@ function material(role, colour, look) {
   });
   if (role !== "dark") {
     m.emissive = base.clone();
-    m.emissiveIntensity = look === "lit" ? 0.75 : 0.12;
+    m.emissiveIntensity = look === "lit" ? 0.5 : 0.12;
+    if (look === "lit") m.emissive.lerp(new THREE.Color("#ffffff"), 0.45);
     if (look === "warn") {
       m.emissive = new THREE.Color("#ff0033");
       m.emissiveIntensity = 0.7;
@@ -370,6 +373,10 @@ export class Stage {
 
   /** Frame the whole build. */
   fit(pieces) {
+    // Spend any spin left over from dragging, so it cannot tilt the new view.
+    this.controls.enableDamping = false;
+    this.controls.update();
+    this.controls.enableDamping = true;
     const flat = pieces.length > 0 && bounds(pieces).max.y < 0.2;
     const at = frame(this.camera, pieces, flat ? [0.12, 1, 0.42] : [0.72, 0.5, 1], 1.35);
     this.controls.target.copy(at);

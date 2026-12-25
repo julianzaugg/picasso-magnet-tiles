@@ -436,6 +436,47 @@ export function joined(a, b) {
     );
 }
 
+/** Other ways a placed piece could sit where it is: same neighbour, turned or folded differently. */
+export function turnsFor(piece, others) {
+  const w = world(piece);
+  let fallback = [];
+  // Use the first neighbour whose options include where the piece is now.
+  const offer = (snaps) => {
+    const list = snaps.map((s) => s.piece);
+    if (list.length > fallback.length) fallback = list;
+    return list.length > 1 && list.some((p) => samePlace(p, piece)) ? list : null;
+  };
+  for (const host of others.filter((o) => joined(piece, o))) {
+    const h = world(host);
+    if (isPanel(piece.t) && isPanel(host.t)) {
+      for (const edge of h.edges.filter((e) => edgesTouch({ edges: [e] }, w))) {
+        // Lean towards the piece, so tiles of different sizes line up at the same end.
+        const point = edge.a.clone().add(edge.b).multiplyScalar(0.5);
+        const along = w.centre.clone().sub(point).dot(edge.dir);
+        point.addScaledVector(edge.dir, Math.max(-0.2, Math.min(0.2, along)));
+        const found = offer(
+          edgeChoices(piece.t).flatMap((_, i) =>
+            panelSnaps(piece.t, piece.c, host, point, others, i)
+          ),
+        );
+        if (found) return found;
+      }
+    } else if (!isPanel(piece.t)) {
+      const spots = isPanel(host.t) ? [h.centre] : h.ports.map((o) => o.p);
+      const port = w.ports.find((o) => spots.some((p) => p.distanceTo(o.p) < 0.05));
+      const found = offer(tubeSnaps(piece.t, piece.c, port.p, port.d.clone().negate(), others));
+      if (found) return found;
+    }
+  }
+  return (w.minY < 0.02 && offer(groundSnaps(piece.t, piece.c, w.centre, others))) || fallback;
+}
+
+/** Same type in the same place, whichever way round a symmetric tile was described. */
+export function samePlace(a, b) {
+  const spots = (p) => (world(p).verts ?? world(p).path).map(key).sort().join("|");
+  return a.t === b.t && spots(a) === spots(b);
+}
+
 /** Groups of pieces that hold together. */
 export function components(pieces) {
   const parent = pieces.map((_, i) => i);

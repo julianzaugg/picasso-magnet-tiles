@@ -15,6 +15,7 @@
   <body>
     <header>
       <h1>Magnet tile workshop</h1>
+      <button id="theme" type="button"></button>
       <nav role="tablist" aria-label="Workshop">
         <button role="tab" id="tab-ideas" data-tab="ideas">Ideas</button>
         <button role="tab" id="tab-build" data-tab="build">Build</button>
@@ -44,12 +45,10 @@
             <h2>Pieces left</h2>
             <button id="boxes-open" class="link">My boxes</button>
           </div>
+          <p id="help" class="hint"></p>
           <div id="palette"></div>
           <h2>Colour</h2>
           <div id="swatches"></div>
-          <h2>Tools</h2>
-          <div class="seg" id="tools"></div>
-          <p id="tool-help" class="hint"></p>
         </section>
         <section id="saved" role="tabpanel" aria-labelledby="tab-saved" hidden>
           <form id="save-form">
@@ -90,6 +89,7 @@
         <div id="placer" hidden>
           <button id="turn">Turn <kbd>R</kbd></button>
           <button id="flip">Other edge <kbd>F</kbd></button>
+          <button id="remove">Remove <kbd>Del</kbd></button>
           <button id="place" class="go">Place</button>
         </div>
         <div id="bottom">

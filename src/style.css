@@ -102,6 +102,14 @@ nav {
   display: flex;
   gap: 4px;
 }
+#theme {
+  margin-left: auto;
+  background: #ffffff26;
+  color: #fff;
+}
+#theme:focus-visible {
+  outline-color: #fff;
+}
 nav button {
   background: transparent;
   color: #fff;
@@ -548,7 +556,7 @@ dialog form {
     grid-template-columns: minmax(0, 1fr);
   }
   #toast {
-    top: 108px;
+    top: 140px;
     width: 90%;
   }
 }
@@ -567,5 +575,14 @@ dialog form {
   }
   .stepping aside {
     display: none;
+  }
+}
+@media (max-width: 520px) {
+  header nav {
+    order: 1;
+    width: 100%;
+  }
+  #theme {
+    min-height: 40px;
   }
 }

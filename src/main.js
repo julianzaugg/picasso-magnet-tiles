@@ -18,7 +18,9 @@ import {
   joined,
   panelSnaps,
   ringAt,
+  samePlace,
   tubeSnaps,
+  turnsFor,
   world,
 } from "./geometry.js";
 import { decodeDesign, encodeDesign } from "./file.js";
@@ -59,8 +61,9 @@ const state = {
   undo: [],
   redo: [],
   tab: "ideas",
-  tool: "look",
-  type: "square",
+  held: null, // piece type picked up from the palette
+  picked: null, // piece on the mat that is selected
+  moving: null, // {piece, rest} while a piece is dragged
   colour: "auto",
   edge: 0,
   variant: null, // id of the snap the user turned to
@@ -125,6 +128,7 @@ function refresh() {
   stage.clearMarbles();
   health = check(state.pieces);
   run = bestRun(state.pieces);
+  if (!state.pieces.includes(state.picked)) state.picked = null;
   clearGhost();
   show();
   drawPalette();
@@ -146,7 +150,10 @@ function refresh() {
 function show(warn = false) {
   if (state.step !== null) return showStep();
   const bad = new Set(warn ? [...health.floating, ...health.wobbly] : []);
-  stage.show(state.pieces, (p) => (bad.has(p) ? "warn" : "solid"));
+  stage.show(
+    state.moving?.rest ?? state.pieces,
+    (p) => (bad.has(p) ? "warn" : p === state.picked ? "lit" : "solid"),
+  );
 }
 
 function problems() {
@@ -192,6 +199,7 @@ $("status").onclick = () => {
 // ---------- placing pieces ----------
 
 const autoColour = (host) => {
+  if (state.moving) return state.moving.piece.c;
   if (state.colour !== "auto") return state.colour;
   const near = new Set(
     host
@@ -204,11 +212,13 @@ const autoColour = (host) => {
   ];
 };
 
-/** Work out where the held piece would click into place under the pointer. */
+const inHand = () => state.moving?.piece.t ?? state.held;
+
+/** Work out where the piece in hand would click into place under the pointer. */
 function aim(x, y) {
   const hit = stage.pick(x, y);
-  const t = state.type;
-  const all = state.pieces;
+  const t = inHand();
+  const all = state.moving?.rest ?? state.pieces;
   if (!hit) return { snaps: [] };
   if (!hit.piece) {
     return {
@@ -261,25 +271,51 @@ function aim(x, y) {
 }
 
 function hover(x, y) {
-  if (state.tool !== "place" || state.step !== null) return;
-  if (countPieces(state.pieces)[state.type] >= stock()[state.type]) {
-    clearGhost();
-    return;
-  }
+  if (!inHand() || state.step !== null) return;
+  if (!state.moving && noneLeft()) return clearGhost();
   const { snaps, why } = aim(x, y);
   state.snaps = snaps;
   state.why = why;
   state.target = snaps.length ? { x, y } : null;
   const keep = snaps.findIndex((s) => s.id === state.variant);
   state.at = Math.max(keep, 0);
+  if (keep < 0 && state.moving) {
+    // Keep a moved piece facing the way it was, if that fits here.
+    const was = state.moving.piece;
+    const facing = (p) => {
+      const same = Math.abs(p.q.reduce((sum, v, i) => sum + v * was.q[i], 0)) > 0.999;
+      return same
+        ? 2
+        : isPanel(p.t) && Math.abs(world(p).normal.dot(world(was).normal)) > 0.999
+        ? 1
+        : 0;
+    };
+    const scores = snaps.map((s) => facing(s.pieces.at(-1)));
+    state.at = Math.max(scores.indexOf(Math.max(...scores)), 0);
+  }
   drawGhost();
 }
+const noneLeft = () => countPieces(state.pieces)[state.held] >= stock()[state.held];
+const usedUp = (t) => toast(`You have used every ${PIECES[t].name.toLowerCase()} in your boxes.`);
+
 function drawGhost() {
   const s = state.snaps[state.at];
   stage.showGhost(s?.pieces ?? []);
-  $("placer").hidden = !s;
-  $("turn").disabled = state.snaps.length < 2;
-  $("flip").hidden = !isPanel(state.type) || edgeChoices(state.type).length < 2;
+  drawBar();
+}
+/** The floating buttons: for the ghost of a held piece, or for the selected piece. */
+function drawBar() {
+  const ghost = !state.moving && state.snaps[state.at];
+  const picked = !state.moving && !ghost && state.step === null && state.picked;
+  $("placer").hidden = !ghost && !picked;
+  $("place").hidden = !ghost;
+  $("remove").hidden = !picked;
+  $("turn").disabled = ghost
+    ? state.snaps.length < 2
+    : picked
+    ? turnsFor(picked, others(picked)).length < 2
+    : true;
+  $("flip").hidden = !ghost || !isPanel(state.held) || edgeChoices(state.held).length < 2;
 }
 function clearGhost() {
   state.snaps = [];
@@ -287,76 +323,148 @@ function clearGhost() {
   drawGhost();
 }
 function turn(by = 1) {
-  if (!state.snaps.length) return;
+  if (!state.snaps.length) return turnPicked(by);
   state.at = (state.at + by + state.snaps.length) % state.snaps.length;
   state.variant = state.snaps[state.at].id;
   drawGhost();
 }
 function flip() {
-  const n = edgeChoices(state.type).length;
+  if (!state.held) return;
+  const n = edgeChoices(state.held).length;
   state.edge = (state.edge + 1) % n;
   if (state.target) hover(state.target.x, state.target.y);
 }
 function place() {
   const s = state.snaps[state.at];
   if (!s) return;
-  const short = shortfall([...state.pieces, ...s.pieces], stock());
-  const newShort = Object.keys(short).find((t) => s.pieces.some((p) => p.t === t));
-  if (newShort) {
-    return toast(`You have used every ${PIECES[newShort].name.toLowerCase()} in your boxes.`);
-  }
-  commit([...state.pieces, ...s.pieces], { design: null });
+  const next = [...(state.moving?.rest ?? state.pieces), ...s.pieces];
+  const short = shortfall(next, stock());
+  const before = shortfall(state.pieces, stock());
+  const gone = Object.keys(short).find((t) => short[t] > (before[t] ?? 0));
+  if (gone) return usedUp(gone);
+  commit(next, { design: null });
 }
+
+// ---------- pieces already on the mat ----------
+
+const others = (piece) => state.pieces.filter((p) => p !== piece);
+
+function pick(piece) {
+  state.picked = piece;
+  show();
+  drawBar();
+}
+/** Swap the selected piece for a changed one and keep it selected. */
+function replacePicked(piece) {
+  commit(state.pieces.map((p) => (p === state.picked ? piece : p)), {
+    design: null,
+    picked: piece,
+  });
+}
+function turnPicked(by) {
+  if (!state.picked) return;
+  const ways = turnsFor(state.picked, others(state.picked));
+  if (ways.length < 2) return;
+  const at = ways.findIndex((p) => samePlace(p, state.picked));
+  replacePicked(ways[at < 0 ? 0 : (at + by + ways.length) % ways.length]);
+}
+function removePicked() {
+  if (state.picked) commit(others(state.picked), { design: null });
+}
+
+function startMove(piece) {
+  hold(null);
+  Object.assign(state, { picked: null, variant: null, moving: { piece, rest: others(piece) } });
+  stage.clearMarbles();
+  show();
+  canvas.style.cursor = "grabbing";
+}
+/** Let go: click into place, or go back where it came from. */
+function endMove(drop) {
+  const { piece } = state.moving;
+  const why = state.why;
+  const put = drop && state.snaps[state.at]?.pieces.at(-1);
+  if (put && !samePlace(put, piece)) {
+    place();
+    state.moving = null;
+    pick(state.pieces.includes(put) ? put : piece);
+  } else {
+    state.moving = null;
+    pick(piece);
+    if (drop && !put && why) toast(why);
+  }
+  clearGhost();
+  canvas.style.cursor = "";
+}
+
+// ---------- pointer ----------
 
 const canvas = $("view");
 let press = null;
 let lastTap = null;
-canvas.addEventListener(
-  "pointerdown",
-  (e) => (press = { x: e.clientX, y: e.clientY, id: e.pointerId, moved: false }),
-);
-canvas.addEventListener("pointermove", (e) => {
-  if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6) press.moved = true;
-  if (e.pointerType !== "touch" && !e.buttons) hover(e.clientX, e.clientY);
-});
-canvas.addEventListener("pointerleave", (e) => {
-  if (e.pointerType !== "touch" && !$("placer").contains(e.relatedTarget)) clearGhost();
-});
-canvas.addEventListener("pointerup", (e) => {
-  const p = press;
-  press = null;
-  if (!p || p.moved || e.button !== 0 || state.step !== null) return;
-  const { clientX: x, clientY: y } = e;
-  if (state.tool === "place") {
-    const again = lastTap && state.target && Math.hypot(x - lastTap.x, y - lastTap.y) < 26;
-    if (countPieces(state.pieces)[state.type] >= stock()[state.type]) {
-      return toast(`You have used every ${PIECES[state.type].name.toLowerCase()} in your boxes.`);
-    }
-    if (e.pointerType === "touch" && !again) {
-      lastTap = { x, y };
-      hover(x, y);
-    } else {
-      if (!state.snaps.length) hover(x, y);
-      if (state.snaps.length) {
-        place();
-        lastTap = null;
-        if (e.pointerType !== "touch") hover(x, y);
-      }
-    }
-    if (!state.snaps.length && state.why) toast(state.why);
+const canEdit = () => state.tab === "build" && state.step === null;
+
+// Runs before the camera controls see the press, so a press on a piece moves it, not the view.
+$("stage").addEventListener("pointerdown", (e) => {
+  if (e.target !== canvas) return;
+  if (press) {
+    // A second finger means pinch or slide.
+    press.moved = true;
+    press.piece = null;
+    if (state.moving) endMove(false);
     return;
   }
-  const hit = stage.pick(x, y)?.piece;
-  if (!hit) return;
-  if (state.tool === "remove") commit(state.pieces.filter((q) => q !== hit), { design: null });
-  if (state.tool === "paint") {
-    const c = state.colour === "auto"
-      ? COLOUR_NAMES[(COLOUR_NAMES.indexOf(hit.c) + 1) % COLOUR_NAMES.length]
-      : state.colour;
-    if (c !== hit.c) commit(state.pieces.map((q) => (q === hit ? { ...q, c } : q)));
+  const piece = canEdit() && e.button === 0 ? stage.pick(e.clientX, e.clientY)?.piece : null;
+  press = { x: e.clientX, y: e.clientY, id: e.pointerId, moved: false, piece };
+  stage.controls.enabled = !piece;
+  if (piece) canvas.setPointerCapture(e.pointerId);
+}, true);
+canvas.addEventListener("pointermove", (e) => {
+  if (press && e.pointerId === press.id && !press.moved) {
+    press.moved = Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6;
+    if (press.moved && press.piece) startMove(press.piece);
+  }
+  if (state.moving) hover(e.clientX, e.clientY);
+  else if (e.pointerType !== "touch" && !e.buttons) {
+    hover(e.clientX, e.clientY);
+    if (canEdit() && !state.held) {
+      canvas.style.cursor = stage.pick(e.clientX, e.clientY)?.piece ? "grab" : "";
+    }
   }
 });
+canvas.addEventListener("pointerleave", (e) => {
+  if (!state.moving && e.pointerType !== "touch" && !$("placer").contains(e.relatedTarget)) {
+    clearGhost();
+  }
+});
+function release(e, drop) {
+  if (!press || e.pointerId !== press.id) return;
+  const p = press;
+  press = null;
+  stage.controls.enabled = true;
+  if (state.moving) return endMove(drop);
+  if (!drop || p.moved || e.button !== 0 || !canEdit()) return;
+  if (!state.held) return pick(p.piece === state.picked ? null : p.piece);
+  const { clientX: x, clientY: y } = e;
+  if (noneLeft()) return usedUp(state.held);
+  const again = lastTap && state.target && Math.hypot(x - lastTap.x, y - lastTap.y) < 26;
+  if (e.pointerType === "touch" && !again) {
+    lastTap = { x, y };
+    hover(x, y);
+  } else {
+    if (!state.snaps.length) hover(x, y);
+    if (state.snaps.length) {
+      place();
+      lastTap = null;
+      if (e.pointerType !== "touch") hover(x, y);
+    }
+  }
+  if (!state.snaps.length && state.why) toast(state.why);
+}
+canvas.addEventListener("pointerup", (e) => release(e, true));
+canvas.addEventListener("pointercancel", (e) => release(e, false));
 
+$("remove").onclick = removePicked;
 $("turn").onclick = () => turn();
 $("flip").onclick = flip;
 $("place").onclick = place;
@@ -377,7 +485,12 @@ addEventListener("keydown", (e) => {
   }
   if (k === "r") turn(e.shiftKey ? -1 : 1);
   if (k === "f") flip();
-  if (k === "escape") setTool("look");
+  if (k === "delete" || k === "backspace") removePicked();
+  if (k === "escape") {
+    if (state.moving) endMove(false);
+    else if (state.held) hold(null);
+    else pick(null);
+  }
 });
 
 // ---------- step by step ----------
@@ -394,7 +507,8 @@ function clearEdges() {
 addEventListener("resize", clearEdges);
 
 function openSteps() {
-  setTool("look");
+  hold(null);
+  state.picked = null;
   steps = makeSteps(state.pieces);
   $("step-range").max = steps.length;
   $("steps").hidden = false;
@@ -457,30 +571,17 @@ $("marble").onclick = () => {
 
 // ---------- panels ----------
 
-const TOOLS = {
-  look: [
-    "Look",
-    "Drag to spin the view, pinch or scroll to zoom, and drag with two fingers or the right button to slide.",
-  ],
-  place: [
-    "Add",
-    "Point at an edge, a ring tile or the mat and the piece shows where it will click in. R turns it.",
-  ],
-  paint: ["Paint", "Tap a piece to give it the chosen colour."],
-  remove: ["Remove", "Tap a piece to take it off."],
-};
-function setTool(t) {
-  state.tool = t;
-  if (t !== "place") clearGhost();
-  canvas.style.cursor =
-    { look: "grab", place: "crosshair", paint: "cell", remove: "not-allowed" }[t];
-  $("tools").innerHTML = Object.entries(TOOLS).map(([k, [n]]) =>
-    `<button data-tool="${k}" aria-pressed="${k === t}">${n}</button>`
-  ).join("");
-  $("tool-help").textContent = TOOLS[t][1];
+/** Take a piece type from the palette, or put it back with null. */
+function hold(t) {
+  Object.assign(state, { held: t, edge: 0, variant: null });
+  if (t) state.picked = null;
+  clearGhost();
+  canvas.style.cursor = t ? "crosshair" : "";
+  $("help").textContent = t
+    ? "Point at an edge, a ring tile or the mat, then click to snap it on. To stop adding, click the piece here again or press Esc."
+    : "Drag a piece to move it. Click a piece to turn, recolour or remove it. Drag the mat to spin the view.";
   drawPalette();
 }
-$("tools").onclick = (e) => e.target.dataset.tool && setTool(e.target.dataset.tool);
 
 function drawPalette() {
   const have = stock();
@@ -488,7 +589,7 @@ function drawPalette() {
   const colour = state.colour === "auto" ? undefined : COLOURS[state.colour];
   $("palette").innerHTML = TYPES.map((t) => {
     const left = have[t] - used[t];
-    const on = state.tool === "place" && state.type === t;
+    const on = state.held === t;
     return `<button data-type="${t}" aria-pressed="${on}" class="${left < 0 ? "over" : ""}" ${
       left <= 0 && !on ? "disabled" : ""
     }>${icon(t, on && !colour ? "#ffcc00" : colour)}<span>${
@@ -500,8 +601,8 @@ $("palette").onclick = (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   closeSteps();
-  Object.assign(state, { type: b.dataset.type, edge: 0, variant: null });
-  setTool("place");
+  hold(b.dataset.type === state.held ? null : b.dataset.type);
+  show();
 };
 
 function drawSwatches() {
@@ -519,6 +620,8 @@ function drawSwatches() {
 $("swatches").onclick = (e) => {
   if (!e.target.dataset.c) return;
   state.colour = e.target.dataset.c;
+  const { picked, colour } = state;
+  if (picked && colour !== "auto" && colour !== picked.c) replacePicked({ ...picked, c: colour });
   drawSwatches();
   drawPalette();
 };
@@ -529,7 +632,8 @@ function setTab(t) {
     $(id).hidden = id !== t;
     $(`tab-${id}`).setAttribute("aria-selected", id === t);
   }
-  if (t !== "build") setTool("look");
+  hold(null);
+  pick(null);
   document.querySelector("aside").scrollTop = 0;
 }
 document.querySelector("nav").onclick = (e) => e.target.dataset.tab && setTab(e.target.dataset.tab);
@@ -746,8 +850,22 @@ $("clear").onclick = () => {
 
 // ---------- start ----------
 
-const retheme = () => stage.theme();
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", retheme);
+// Follow the device until someone picks a side with the button.
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+const root = document.documentElement;
+const isDark = () => (root.dataset.theme ? root.dataset.theme === "dark" : systemDark.matches);
+function retheme() {
+  $("theme").textContent = isDark() ? "Light mode" : "Dark mode";
+  stage.theme();
+}
+const chosen = store.get("look", null);
+if (chosen === "light" || chosen === "dark") root.dataset.theme = chosen;
+retheme();
+$("theme").onclick = () => {
+  root.dataset.theme = isDark() ? "light" : "dark";
+  store.set("look", root.dataset.theme);
+};
+systemDark.addEventListener("change", retheme);
 new MutationObserver(retheme).observe(document.documentElement, {
   attributeFilter: ["data-theme"],
 });

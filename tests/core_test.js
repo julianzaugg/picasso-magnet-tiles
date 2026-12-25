@@ -1,6 +1,15 @@
 import { assert, assertEquals, assertThrows } from "@std/assert";
 import { BOXES, countPieces, PIECES } from "../src/pieces.js";
-import { groundSnaps, panelSnaps, tubePath, tubeSnaps, world } from "../src/geometry.js";
+import {
+  clashes,
+  groundSnaps,
+  panelSnaps,
+  samePlace,
+  tubePath,
+  tubeSnaps,
+  turnsFor,
+  world,
+} from "../src/geometry.js";
 import { decodeDesign, encodeDesign } from "../src/file.js";
 import { makeSteps } from "../src/steps.js";
 import { DESIGNS } from "../src/designs.js";
@@ -67,4 +76,20 @@ Deno.test("steps cover every piece once, a few at a time", () => {
     assertEquals(new Set(steps.flat()).size, pieces.length);
     assert(steps.every((s) => s.length >= 1 && s.length <= 4));
   }
+});
+
+Deno.test("a placed piece can be turned through every option and back", () => {
+  let checked = 0;
+  for (const d of DESIGNS) {
+    const pieces = d.make();
+    for (const p of pieces.slice(-12)) {
+      const rest = pieces.filter((q) => q !== p);
+      const ways = turnsFor(p, rest);
+      if (ways.length < 2) continue;
+      checked++;
+      assert(ways.some((w) => samePlace(w, p)), `${d.name}: ${p.t}@${p.p} loses its own position`);
+      for (const w of ways) assert(!clashes(w, rest));
+    }
+  }
+  assert(checked > 30, `only ${checked} checked`);
 });
