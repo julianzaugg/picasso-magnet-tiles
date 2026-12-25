@@ -37,7 +37,7 @@ const SCHEMES = [
 const fits = (pieces, stock) => Object.keys(shortfall(pieces, stock)).length === 0;
 const sound = (pieces) => {
   const c = check(pieces);
-  return !c.floating.length && !c.wobbly.length && !c.bareJoints;
+  return !c.floating.length && !c.wobbly.length && !c.bareEnds;
 };
 
 // ---------- marble runs ----------
@@ -79,7 +79,7 @@ function walk(R, stock, size) {
     const shorts = c.y % 2;
     const under = key(v3(c.x + 0.5, c.y, c.z + 0.5));
     const need = 1 + longs + shorts - (rings.has(under) ? 1 : 0);
-    // Each column section is two halves clipped together.
+    // Each column section is two halves held between ring tiles.
     if (left.long < 2 * longs || left.short < 2 * shorts || left.ring < need) return false;
     left.long -= 2 * longs;
     left.short -= 2 * shorts;

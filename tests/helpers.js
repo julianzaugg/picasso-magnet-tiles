@@ -16,7 +16,7 @@ export function verify(pieces, label, limit = stock) {
   const c = check(pieces);
   assertEquals(c.floating.map((p) => `${p.t}@${p.p}`), [], `${label}: floating`);
   assertEquals(c.wobbly.length, 0, `${label}: wobbly`);
-  assertEquals(c.bareJoints, 0, `${label}: bare joints`);
+  assertEquals(c.bareEnds, 0, `${label}: bare pipe ends`);
   assertEquals(buildOrder(pieces).length, pieces.length);
 }
 

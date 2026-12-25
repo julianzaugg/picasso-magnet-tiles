@@ -125,7 +125,7 @@ function open(pieces, name, design = null) {
   stage.fit(pieces);
 }
 
-let health = { floating: [], wobbly: [], bareJoints: 0 };
+let health = { floating: [], wobbly: [], split: [], bareEnds: 0 };
 let run = null;
 
 function refresh() {
@@ -153,7 +153,7 @@ function refresh() {
 
 function show(warn = false) {
   if (state.step !== null) return showStep();
-  const bad = new Set(warn ? [...health.floating, ...health.wobbly] : []);
+  const bad = new Set(warn ? [...health.floating, ...health.wobbly, ...health.split] : []);
   stage.show(
     state.moving?.rest ?? state.pieces,
     (p) => (bad.has(p) ? "warn" : p === state.picked ? "lit" : "solid"),
@@ -174,9 +174,9 @@ function problems() {
   }
   if (health.floating.length) out.push(`${health.floating.length} not connected to the floor`);
   if (health.wobbly.length) out.push("might tip over");
-  if (health.bareJoints) {
+  if (health.bareEnds) {
     out.push(
-      `${health.bareJoints} tube joint${health.bareJoints > 1 ? "s need" : " needs"} a ring tile`,
+      `${health.bareEnds} pipe end${health.bareEnds > 1 ? "s" : ""} without a ring tile`,
     );
   }
   return out;
@@ -196,7 +196,7 @@ $("status").onclick = () => {
   const bad = problems();
   if (!bad.length) return;
   show(true);
-  toast(`This build ${bad.join("; ").replace(/^(\d+ (not|tube))/, "has $1")}.`);
+  toast(`This build ${bad.join("; ").replace(/^(\d+ (not|pipe))/, "has $1")}.`);
   setTimeout(() => show(), 3200);
 };
 
@@ -304,7 +304,7 @@ const usedUp = (t) => {
   const left = stock()[t] - countPieces(state.pieces)[t];
   toast(
     left > 0
-      ? "Two halves clip together here, and you only have one left."
+      ? "This spot needs two halves, and you only have one left."
       : `You have used every ${PIECES[t].name.toLowerCase()} in your boxes.`,
   );
 };

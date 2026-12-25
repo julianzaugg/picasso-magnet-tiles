@@ -1,6 +1,7 @@
 import { assert, assertEquals, assertThrows } from "@std/assert";
 import { BOXES, countPieces, PIECES } from "../src/pieces.js";
 import {
+  check,
   clashes,
   groundSnaps,
   panelSnaps,
@@ -97,4 +98,14 @@ Deno.test("a placed piece can be turned through every option and back", () => {
 Deno.test("a marble run marks one joint per tube, for the sounds", () => {
   const r = bestRun(DESIGNS.find((d) => d.id === "rapids").make());
   assertEquals(r.points.filter((p) => p.joint).length, r.tubes);
+});
+
+Deno.test("a full pipe needs a ring tile at both ends, a gutter does not", () => {
+  const ring = groundSnaps("ring", "red", v3(0.5, 0, 0.5), [])[0].piece;
+  const column = tubeSnaps("long", "blue", v3(0.5, 0, 0.5), v3(0, 1, 0), [ring])[0].piece;
+  assertEquals(check([ring, column]).bareEnds, 1);
+  const top = { ...ring, p: [0.5, 2, 0.5] };
+  assertEquals(check([ring, column, top]).bareEnds, 0);
+  const gutter = groundSnaps("long", "blue", v3(5.5, 0, 0.5), []).find((s) => s.id === "g1").piece;
+  assertEquals(check([gutter]).bareEnds, 0);
 });

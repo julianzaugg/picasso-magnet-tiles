@@ -1,6 +1,6 @@
 // Pure geometry: where pieces can snap, whether they clash, and whether a build holds together.
 import { Matrix4, Quaternion, Vector3 } from "three";
-import { PIECES } from "./pieces.js";
+import { parts, PIECES } from "./pieces.js";
 
 const V = (a) => new Vector3(a[0], a[1], a[2] ?? 0);
 const UP = new Vector3(0, 1, 0);
@@ -576,17 +576,23 @@ export function check(pieces) {
   }
   const rings = pieces.filter((p) => p.t === "ring");
   const bare = [];
+  const split = []; // pipes that would come apart
   for (const p of pieces) {
     if (isPanel(p.t)) continue;
-    // A tube end needs a ring tile only where two tubes meet.
+    // The two halves of a full pipe only sit together: the ring tile at each end is what holds
+    // them. A single half needs one only where it meets another pipe.
+    const pair = parts(p) === 2;
     for (const o of world(p).ports) {
       const mate = pieces.some((q) =>
         q !== p && !isPanel(q.t) && world(q).ports.some((r) => r.p.distanceTo(o.p) < 0.05)
       );
-      if (mate && !rings.some((r) => world(r).centre.distanceTo(o.p) < 0.05)) bare.push(o.p);
+      if ((pair || mate) && !rings.some((r) => world(r).centre.distanceTo(o.p) < 0.05)) {
+        bare.push(o.p);
+        split.push(p);
+      }
     }
   }
-  return { floating, wobbly, bareJoints: new Set(bare.map(key)).size };
+  return { floating, wobbly, split, bareEnds: new Set(bare.map(key)).size };
 }
 
 /** Order pieces the way hands would: from the floor up, each touching something already placed. */

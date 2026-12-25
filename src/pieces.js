@@ -113,7 +113,7 @@ export function standsUp({ t, q }) {
 
 /**
  * How many moulded parts a placed piece takes. Pipes come as halves: columns, bends and U-turns
- * clip two together, while a pipe lying flat is a single half used as an open gutter.
+ * pair two up, held by the ring tiles at their ends, while a pipe lying flat is a single half used as an open gutter.
  */
 export function parts(piece) {
   return piece.t === "elbow" || piece.t === "uturn" || standsUp(piece) ? 2 : 1;
