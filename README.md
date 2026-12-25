@@ -1,11 +1,12 @@
 # Magnet tile workshop
 
 A 3D app for designing builds with two PicassoTiles boxes: the 100-piece Magnetic Tiles (PT100) and the 100-piece Marble Run (PTG100).
-It runs entirely in your browser, with no server and no internet connection.
+It runs entirely in your browser and sends nothing anywhere.
 
 ## Use it
 
-Double-click `magnet-tiles.html`.
+Open http://julianzaugg.com/picasso-magnet-tiles/ in any browser, including on a phone.
+To run it without the internet, download `magnet-tiles.html` and double-click it.
 
 - **Ideas**: open a ready-made design, or press "Surprise me" to invent a marble run, castle, city or flat pattern from the pieces you own.
 - **Build**: pick a piece, point at an edge, a ring tile or the mat, and click to snap it in. Press R to turn it and F to use a different edge.
@@ -48,6 +49,7 @@ deno task build
 ```
 
 `deno task build` bundles `src/` into `magnet-tiles.html`, which is committed so the app works straight from a clone.
+Pushing to `main` updates the web link.
 
 | File | Role |
 | --- | --- |
