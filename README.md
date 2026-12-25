@@ -5,7 +5,7 @@ It runs entirely in your browser and sends nothing anywhere.
 
 ## Use it
 
-Open http://julianzaugg.com/picasso-magnet-tiles/ in any browser, including on a phone.
+Open https://julianzaugg.com/picasso-magnet-tiles/ in any browser, including on a phone.
 To run it without the internet, download `magnet-tiles.html` and double-click it.
 
 - **Ideas**: open a ready-made design, or press "Surprise me" to invent a marble run, castle, city or flat pattern from the pieces you own.
@@ -14,6 +14,8 @@ To run it without the internet, download `magnet-tiles.html` and double-click it
 - **Saved**: keep builds in this browser, export them, or import a design file.
 - **Build it step by step**: follow a design a few pieces at a time.
 - **Drop a marble**: watch it roll through the tubes.
+
+Clicks and marble sounds are on by default; "Sound on" at the top, or the M key, mutes them.
 
 ### Export formats
 
@@ -59,5 +61,6 @@ Pushing to `main` updates the web link.
 | `src/designs.js`, `src/marble-designs.js` | Gallery designs |
 | `src/marble.js` | Marble path |
 | `src/view.js` | 3D rendering |
+| `src/sound.js` | Sound effects |
 | `src/sheet.js`, `src/file.js` | PDF and design files |
 | `src/main.js` | User interface |

@@ -25,6 +25,7 @@ import {
 } from "./geometry.js";
 import { decodeDesign, encodeDesign } from "./file.js";
 import { icon } from "./icons.js";
+import { play, roll, setMuted } from "./sound.js";
 import { buildSheet } from "./sheet.js";
 import { makeSteps, tally } from "./steps.js";
 import { DESIGNS } from "./designs.js";
@@ -110,12 +111,14 @@ function commit(pieces, extra = {}) {
 
 function travel(from, to) {
   if (!from.length) return;
+  play("turn");
   to.push({ pieces: state.pieces, name: state.name, design: state.design });
   Object.assign(state, from.pop());
   refresh();
 }
 
 function open(pieces, name, design = null) {
+  play("design");
   closeSteps();
   commit(pieces, { name, design });
   stage.fit(pieces);
@@ -305,7 +308,7 @@ function drawGhost() {
 }
 /** The floating buttons: for the ghost of a held piece, or for the selected piece. */
 function drawBar() {
-  const ghost = !state.moving && state.snaps[state.at];
+  const ghost = state.held && !state.moving && state.snaps[state.at];
   const picked = !state.moving && !ghost && state.step === null && state.picked;
   $("placer").hidden = !ghost && !picked;
   $("place").hidden = !ghost;
@@ -326,6 +329,7 @@ function turn(by = 1) {
   if (!state.snaps.length) return turnPicked(by);
   state.at = (state.at + by + state.snaps.length) % state.snaps.length;
   state.variant = state.snaps[state.at].id;
+  play("turn");
   drawGhost();
 }
 function flip() {
@@ -342,6 +346,7 @@ function place() {
   const before = shortfall(state.pieces, stock());
   const gone = Object.keys(short).find((t) => short[t] > (before[t] ?? 0));
   if (gone) return usedUp(gone);
+  play("snap");
   commit(next, { design: null });
 }
 
@@ -365,14 +370,18 @@ function turnPicked(by) {
   if (!state.picked) return;
   const ways = turnsFor(state.picked, others(state.picked));
   if (ways.length < 2) return;
+  play("turn");
   const at = ways.findIndex((p) => samePlace(p, state.picked));
   replacePicked(ways[at < 0 ? 0 : (at + by + ways.length) % ways.length]);
 }
 function removePicked() {
-  if (state.picked) commit(others(state.picked), { design: null });
+  if (!state.picked) return;
+  play("remove");
+  commit(others(state.picked), { design: null });
 }
 
 function startMove(piece) {
+  play("lift");
   hold(null);
   Object.assign(state, { picked: null, variant: null, moving: { piece, rest: others(piece) } });
   stage.clearMarbles();
@@ -389,7 +398,9 @@ function endMove(drop) {
     state.moving = null;
     pick(state.pieces.includes(put) ? put : piece);
   } else {
+    if (put) play("snap");
     state.moving = null;
+    clearGhost();
     pick(piece);
     if (drop && !put && why) toast(why);
   }
@@ -477,9 +488,10 @@ addEventListener("keydown", (e) => {
     return e.shiftKey ? travel(state.redo, state.undo) : travel(state.undo, state.redo);
   }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (k === "m") return toggleSound();
   if (state.step !== null) {
-    if (k === "arrowright") setStep(state.step + 1);
-    if (k === "arrowleft") setStep(state.step - 1);
+    if (k === "arrowright") $("next").click();
+    if (k === "arrowleft") $("prev").click();
     if (k === "escape") closeSteps();
     return;
   }
@@ -548,13 +560,20 @@ function closeSteps() {
 }
 $("steps-open").onclick = openSteps;
 $("steps-close").onclick = closeSteps;
-$("prev").onclick = () => setStep(state.step - 1);
-$("next").onclick = () => setStep(state.step + 1);
+$("prev").onclick = () => {
+  play("turn");
+  setStep(state.step - 1);
+};
+$("next").onclick = () => {
+  play(state.step === steps.length ? "finish" : "snap");
+  setStep(state.step + 1);
+};
 $("step-range").oninput = (e) => setStep(+e.target.value);
 
 // ---------- marbles ----------
 
 let ball = 0;
+stage.onRoll = roll;
 $("marble").onclick = () => {
   if (!run) return;
   const end = {
@@ -565,7 +584,10 @@ $("marble").onclick = () => {
   stage.drop(
     run,
     ["red", "blue", "yellow", "green", "purple"][ball++ % 5],
-    () => end && toast(end),
+    () => {
+      play(end ? "stuck" : "finish");
+      if (end) toast(end);
+    },
   );
 };
 
@@ -621,7 +643,10 @@ $("swatches").onclick = (e) => {
   if (!e.target.dataset.c) return;
   state.colour = e.target.dataset.c;
   const { picked, colour } = state;
-  if (picked && colour !== "auto" && colour !== picked.c) replacePicked({ ...picked, c: colour });
+  if (picked && colour !== "auto" && colour !== picked.c) {
+    play("paint");
+    replacePicked({ ...picked, c: colour });
+  }
   drawSwatches();
   drawPalette();
 };
@@ -866,6 +891,21 @@ $("theme").onclick = () => {
   store.set("look", root.dataset.theme);
 };
 systemDark.addEventListener("change", retheme);
+
+let quiet = store.get("muted", false) === true;
+function drawSound() {
+  setMuted(quiet);
+  $("sound").textContent = quiet ? "Sound off" : "Sound on";
+  $("sound").setAttribute("aria-pressed", !quiet);
+}
+function toggleSound() {
+  quiet = !quiet;
+  store.set("muted", quiet);
+  drawSound();
+  play("snap");
+}
+$("sound").onclick = toggleSound;
+drawSound();
 new MutationObserver(retheme).observe(document.documentElement, {
   attributeFilter: ["data-theme"],
 });

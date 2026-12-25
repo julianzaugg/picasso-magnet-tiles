@@ -102,12 +102,14 @@ nav {
   display: flex;
   gap: 4px;
 }
-#theme {
+#sound {
   margin-left: auto;
+}
+#sound, #theme {
   background: #ffffff26;
   color: #fff;
 }
-#theme:focus-visible {
+#sound:focus-visible, #theme:focus-visible {
   outline-color: #fff;
 }
 nav button {
@@ -578,11 +580,21 @@ dialog form {
   }
 }
 @media (max-width: 520px) {
+  header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
   header nav {
-    order: 1;
-    width: 100%;
+    grid-area: 2 / 1;
+  }
+  #sound {
+    grid-area: 2 / 2;
   }
   #theme {
+    grid-area: 1 / 2;
+  }
+  #sound, #theme {
     min-height: 40px;
+    padding: 0 10px;
   }
 }

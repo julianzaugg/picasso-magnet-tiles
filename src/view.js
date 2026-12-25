@@ -423,6 +423,8 @@ export class Stage {
   }
   roll(dt) {
     this.dirty = true;
+    const speeds = this.balls.filter((b) => b.i < b.pts.length - 1).map((b) => b.pts[b.i].v);
+    this.onRoll?.(Math.max(0, ...speeds));
     for (const b of [...this.balls]) {
       let move = dt * Math.min(0.6 + b.pts[b.i].v * 0.55, 4.2);
       while (b.i < b.pts.length - 1) {
@@ -452,6 +454,7 @@ export class Stage {
     }
   }
   clearMarbles() {
+    this.onRoll?.(0);
     this.marbles.clear();
     this.balls = [];
     this.dirty = true;
