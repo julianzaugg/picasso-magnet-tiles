@@ -52,6 +52,25 @@ export function world(piece) {
   return w;
 }
 
+/** Funnel bowl cross-section, hole to rim: [radius, height]. The rim is level with the chute edges. */
+export const BOWL = [[0.262, 0.055], [0.268, 0.1], [0.36, 0.125], [0.55, 0.165], [0.7, 0.24], [
+  0.8,
+  0.36,
+], [0.84, 0.5]];
+export function bowlHeight(r) {
+  const i = BOWL.findIndex((p) => p[0] >= r);
+  if (i < 1) return i < 0 ? BOWL.at(-1)[1] : BOWL[1][1];
+  const [a, b] = [BOWL[i - 1], BOWL[i]];
+  return a[1] + ((b[1] - a[1]) * (r - a[0])) / (b[0] - a[0]);
+}
+/** Middle of the funnel chute, from its mouth to where it runs along the bowl wall. */
+export function chuteLine(n) {
+  return Array.from({ length: n + 1 }, (_, i) => {
+    const u = i / n;
+    return new Vector3(1.5 - 1.5 * u, 0.5, 0.5 * u * u * (3 - 2 * u));
+  });
+}
+
 const paths = {};
 /** Local centre line of a tube from port 0 to port 1. */
 export function tubePath(t) {
@@ -79,16 +98,14 @@ export function tubePath(t) {
       push(-1 + 2 * u, 0.5 - u * u * (3 - 2 * u));
     }
   } else if (t === "funnel") {
-    for (let i = 0; i <= 8; i++) {
-      const u = i / 8;
-      push(1.5 - 1.5 * u, 0.5 - 0.06 * u, 0.58 * u * u * (3 - 2 * u));
-    }
+    const ride = 0.165; // marble radius: its centre rides this far above the plastic
+    for (const p of chuteLine(12)) push(p.x, 0.5 - 0.09 * (1 - p.x / 1.5), p.z);
     const turns = 3.25;
     for (let i = 1; i <= 90; i++) {
       const u = i / 90;
       const a = Math.PI / 2 + u * turns * 2 * Math.PI;
-      const r = 0.58 * (1 - u) + 0.02;
-      push(r * Math.cos(a), 0.44 - 0.28 * u, r * Math.sin(a));
+      const r = 0.5 * (1 - u) + 0.015 * u;
+      push(r * Math.cos(a), Math.min(bowlHeight(r) + ride, 0.41), r * Math.sin(a));
     }
     push(0, 0, 0);
   }

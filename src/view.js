@@ -4,13 +4,13 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { COLOURS, PIECES } from "./pieces.js";
-import { tubePath, world } from "./geometry.js";
+import { BOWL, chuteLine, tubePath, world } from "./geometry.js";
 
 const { devicePixelRatio, document, getComputedStyle, ResizeObserver } = globalThis;
 
 const THICK = 0.075;
 const TUBE_R = 0.26;
-const OPEN_AT = Math.PI / 2; // angle of "up" in the swept cross-section
+export const SEAT = 0.055; // tubes stop this far short of the tile centre, where their end ring sits
 
 // ---------- geometry ----------
 
@@ -91,21 +91,28 @@ function panelGeometry(t) {
   });
   return { frame: merge(frame), glass, dark: merge(magnets) };
 }
-const merge = (list) => mergeGeometries(list.map((g) => (g.index ? g.toNonIndexed() : g)));
+const merge = (list) =>
+  mergeGeometries(list.map((g) => {
+    const flat = g.index ? g.toNonIndexed() : g;
+    flat.deleteAttribute("uv");
+    return flat;
+  }));
 
 /** Sweep an arc of a circle along a path that stays in a vertical or flat plane. */
-function sweep(path, r, from, to, side, segs = 26) {
+function sweep(path, r, from, to, side, segs = 26, ends = {}) {
   const pos = [];
+  const nor = [];
   const idx = [];
   path.forEach((p, i) => {
-    const t = path[Math.min(i + 1, path.length - 1)].clone().sub(path[Math.max(i - 1, 0)])
-      .normalize();
+    const t = (i === 0 && ends.first) || (i === path.length - 1 && ends.last) ||
+      path[Math.min(i + 1, path.length - 1)].clone().sub(path[Math.max(i - 1, 0)]).normalize();
     const s = side.clone().addScaledVector(t, -side.dot(t)).normalize();
     const u = s.clone().cross(t).normalize();
     for (let j = 0; j <= segs; j++) {
       const a = from + ((to - from) * j) / segs;
-      const v = p.clone().addScaledVector(s, r * Math.cos(a)).addScaledVector(u, r * Math.sin(a));
-      pos.push(v.x, v.y, v.z);
+      const n = s.clone().multiplyScalar(Math.cos(a)).addScaledVector(u, Math.sin(a));
+      nor.push(n.x, n.y, n.z);
+      pos.push(p.x + r * n.x, p.y + r * n.y, p.z + r * n.z);
     }
     if (i) {
       for (let j = 0; j < segs; j++) {
@@ -117,9 +124,80 @@ function sweep(path, r, from, to, side, segs = 26) {
   });
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
   g.setIndex(idx);
-  g.computeVertexNormals();
   return g;
+}
+
+function distanceToLine(p, line) {
+  const seg = new THREE.Line3();
+  const near = new THREE.Vector3();
+  let best = Infinity;
+  for (let i = 1; i < line.length; i++) {
+    seg.set(line[i - 1], line[i]).closestPointToPoint(p, true, near);
+    best = Math.min(best, near.distanceTo(p));
+  }
+  return best;
+}
+
+/** Keep only the part of a surface where gap(point) is positive, cutting triangles cleanly. */
+function trim(geometry, gap) {
+  const g = geometry.index ? geometry.toNonIndexed() : geometry;
+  const { position, normal } = g.attributes;
+  const pos = [];
+  const nor = [];
+  for (let i = 0; i < position.count; i += 3) {
+    const corners = [0, 1, 2].map((k) => {
+      const p = new THREE.Vector3().fromBufferAttribute(position, i + k);
+      // A hair of overlap, so rounding can never leave a crack.
+      return { p, n: new THREE.Vector3().fromBufferAttribute(normal, i + k), d: gap(p) + 0.0005 };
+    });
+    const kept = [];
+    corners.forEach((a, k) => {
+      const b = corners[(k + 1) % 3];
+      if (a.d > 0) kept.push(a);
+      if ((a.d > 0) !== (b.d > 0)) {
+        const s = a.d / (a.d - b.d);
+        kept.push({ p: a.p.clone().lerp(b.p, s), n: a.n.clone().lerp(b.n, s).normalize() });
+      }
+    });
+    for (let k = 2; k < kept.length; k++) {
+      for (const c of [kept[0], kept[k - 1], kept[k]]) {
+        pos.push(c.p.x, c.p.y, c.p.z);
+        nor.push(c.n.x, c.n.y, c.n.z);
+      }
+    }
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+  return out;
+}
+
+/** Shrink a tube's centre line so it runs from end ring to end ring, keeping its curve smooth. */
+function seat(t, path) {
+  const fit = {
+    long: (p) => p.setX(p.x * (1 - SEAT)),
+    short: (p) => p.setX(p.x * (1 - 2 * SEAT)),
+    slope: (p) => p.setX(p.x * (1 - SEAT)),
+    elbow: (p) => p.multiplyScalar(1 - 2 * SEAT),
+    uturn: (p) => p.setX(SEAT + p.x * (1 - 2 * SEAT)),
+    funnel: (p) => p.setX(p.x * (1 - SEAT / 1.5)),
+  }[t];
+  return path.map((p) => fit(p.clone()));
+}
+/** Directions of travel at each end of a tube, for cutting the plastic square to its rings. */
+const squareEnds = (t) => {
+  const [a, b] = PIECES[t].ports.map((o) => new THREE.Vector3(...o.d));
+  return { first: a.negate(), last: t === "funnel" ? null : b };
+};
+
+/** A line running alongside a path at a level distance to one side. */
+function beside(path, distance) {
+  return path.map((p, i) => {
+    const t = path[Math.min(i + 1, path.length - 1)].clone().sub(path[Math.max(i - 1, 0)]);
+    return p.clone().addScaledVector(new THREE.Vector3(-t.z, 0, t.x).normalize(), distance);
+  });
 }
 
 function tubeGeometry(t) {
@@ -127,48 +205,67 @@ function tubeGeometry(t) {
   const Z = new THREE.Vector3(0, 0, 1);
   let glass;
   const flange = (port) => {
-    const g = new THREE.TorusGeometry(TUBE_R + 0.012, 0.022, 10, 36);
+    const g = new THREE.TorusGeometry(TUBE_R, 0.024, 12, 56);
     const d = new THREE.Vector3(...port.d);
     g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(Z, d));
-    const p = new THREE.Vector3(...port.p).addScaledVector(d, -0.055);
+    const p = new THREE.Vector3(...port.p).addScaledVector(d, -SEAT);
     g.translate(p.x, p.y, p.z);
     frame.push(g);
   };
   PIECES[t].ports.forEach(flange);
+  const bead = (points) => sweep(points, 0.02, 0, Math.PI * 2, new THREE.Vector3(0, 1, 0), 10);
   if (t === "funnel") {
-    const bowl = [
-      [0.25, 0.02],
-      [0.26, 0.1],
-      [0.36, 0.13],
-      [0.55, 0.17],
-      [0.72, 0.26],
-      [0.82, 0.42],
-      [0.84, 0.56],
+    // One moulded piece: bowl and chute are each trimmed exactly where they enter the other,
+    // so the wall opens into the chute and a single rim follows both.
+    const line = seat(t, chuteLine(72));
+    const rimR = BOWL.at(-1)[0];
+    const profile = new THREE.SplineCurve(vec2(BOWL)).getPoints(60);
+    const radiusAt = (y) => {
+      const i = profile.findIndex((p) => p.y >= y);
+      if (i < 1) return i < 0 ? rimR : profile[0].x;
+      const [p, q] = [profile[i - 1], profile[i]];
+      return p.x + ((q.x - p.x) * (y - p.y)) / (q.y - p.y || 1);
+    };
+    const outsideChute = (p) => distanceToLine(p, line) - TUBE_R;
+    const outsideBowl = (p) => Math.hypot(p.x, p.z) - radiusAt(p.y);
+    glass = [
+      trim(new THREE.LatheGeometry(profile, 160), outsideChute),
+      trim(sweep(line, TUBE_R, 0, Math.PI, Z, 40, squareEnds(t)), outsideBowl),
     ];
-    const lathe = new THREE.LatheGeometry(new THREE.SplineCurve(vec2(bowl)).getPoints(28), 56);
-    const chute = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(1.5, 0.5, 0),
-      new THREE.Vector3(1.15, 0.49, 0.06),
-      new THREE.Vector3(0.75, 0.48, 0.32),
-      new THREE.Vector3(0.45, 0.47, 0.5),
-    ]).getPoints(24);
-    glass = [lathe, sweep(chute, TUBE_R, 0, Math.PI, new THREE.Vector3(0, 0, 1))];
-    glass.forEach((g) => g.deleteAttribute("uv"));
-    const rim = new THREE.TorusGeometry(0.84, 0.02, 10, 64);
-    rim.rotateX(Math.PI / 2);
-    rim.translate(0, 0.56, 0);
-    frame.push(rim);
+
+    // The rim: along one chute edge, round the bowl, and back along the other edge.
+    const corners = [1, -1].map((side) => {
+      const edge = beside(line, side * TUBE_R);
+      const i = edge.findIndex((p) => Math.hypot(p.x, p.z) < rimR);
+      const [p, q] = [edge[i - 1], edge[i]].map((e) => Math.hypot(e.x, e.z) - rimR);
+      const corner = edge[i - 1].clone().lerp(edge[i], p / (p - q));
+      return { edge: [...edge.slice(0, i), corner], corner, angle: Math.atan2(corner.z, corner.x) };
+    }).sort((p, q) => p.angle - q.angle);
+    const [from, to] = [corners[1].angle, corners[0].angle + Math.PI * 2];
+    const round = Array.from({ length: 200 }, (_, i) => {
+      const a = from + ((to - from) * i) / 199;
+      return new THREE.Vector3(rimR * Math.cos(a), 0.5, rimR * Math.sin(a));
+    });
+    frame.push(bead([...corners[1].edge, ...round.slice(1, -1), ...corners[0].edge.toReversed()]));
+    for (const { corner } of corners) {
+      const joint = new THREE.SphereGeometry(0.02, 16, 12);
+      frame.push(joint.translate(corner.x, corner.y, corner.z));
+    }
+  } else if (t === "slope") {
+    // A half pipe, open along the top, with a rounded lip on each edge.
+    const path = seat(t, tubePath(t));
+    glass = [sweep(path, TUBE_R, Math.PI, Math.PI * 2, Z, 30, squareEnds(t))];
+    for (const side of [1, -1]) frame.push(bead(beside(path, side * TUBE_R)));
   } else {
-    // Slopes are open along the top; everything else is a closed tube.
-    const open = t === "slope" ? 0.75 : 0;
-    const path = tubePath(t);
-    glass = [sweep(path, TUBE_R, OPEN_AT + open, OPEN_AT + Math.PI * 2 - open, Z, 30)];
+    glass = [sweep(seat(t, tubePath(t)), TUBE_R, 0, Math.PI * 2, Z, 40, squareEnds(t))];
   }
   return { frame: merge(frame), glass: merge(glass) };
 }
 
 const geos = {};
-const geo = (t) => (geos[t] ??= PIECES[t].kind === "panel" ? panelGeometry(t) : tubeGeometry(t));
+export const geo = (
+  t,
+) => (geos[t] ??= PIECES[t].kind === "panel" ? panelGeometry(t) : tubeGeometry(t));
 
 // ---------- materials ----------
 
