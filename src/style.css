@@ -273,6 +273,9 @@ fieldset {
 #palette .over b {
   color: #e5262b;
 }
+#palette, #palette * {
+  touch-action: pan-y;
+}
 #palette button {
   cursor: grab;
   user-select: none;
@@ -537,8 +540,22 @@ dialog form {
   #gallery, #saves {
     grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
   }
+  #help {
+    order: 1;
+  }
+  /* Below the mat, parts sit in a sideways strip, so dragging up never fights with scrolling. */
   #palette {
-    grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+    grid-template-columns: none;
+    grid-template-rows: repeat(2, auto);
+    grid-auto-flow: column;
+    grid-auto-columns: 96px;
+    overflow-x: auto;
+    margin: 0 -16px;
+    padding: 2px 16px 8px;
+    scrollbar-width: thin;
+  }
+  #palette, #palette * {
+    touch-action: pan-x;
   }
   #swatches {
     grid-template-columns: repeat(9, minmax(0, 44px));

@@ -683,25 +683,8 @@ palette.addEventListener("pointerdown", (e) => {
   const b = e.target.closest("button");
   if (!b || b.disabled || e.button !== 0 || grab) return;
   const touch = e.pointerType === "touch";
-  grab = {
-    type: b.dataset.type,
-    id: e.pointerId,
-    x: e.clientX,
-    y: e.clientY,
-    touch,
-    ready: !touch,
-  };
+  grab = { type: b.dataset.type, id: e.pointerId, x: e.clientX, y: e.clientY, touch };
   justCarried = false;
-  if (touch) {
-    // A quick swipe scrolls the list; a short press picks the piece up.
-    const mine = grab;
-    setTimeout(() => {
-      if (grab !== mine) return;
-      mine.ready = true;
-      startCarry();
-      carry({ x: mine.x, y: mine.y - 44 });
-    }, 260);
-  }
 });
 // Followed across the whole window, since a quick flick can leave the list in one step.
 addEventListener("pointermove", (e) => {
@@ -709,7 +692,6 @@ addEventListener("pointermove", (e) => {
   const far = Math.hypot(e.clientX - grab.x, e.clientY - grab.y) > 7;
   if (!state.carrying) {
     if (!far) return;
-    if (!grab.ready) return void (grab = null);
     startCarry();
   }
   if (far) grab.moved = true;
@@ -727,7 +709,8 @@ addEventListener("pointercancel", (e) => {
   if (state.carrying) endCarry(null);
   grab = null;
 });
-// Once a piece is picked up, the finger moves it rather than scrolling the list.
+// The stylesheet lets the browser scroll the list only along its own length, so a finger moving
+// towards the mat always reaches us. Once a piece is picked up, nothing scrolls.
 palette.addEventListener("touchmove", (e) => state.carrying && e.preventDefault(), {
   passive: false,
 });
