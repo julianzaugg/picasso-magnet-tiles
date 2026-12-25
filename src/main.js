@@ -65,6 +65,7 @@ const state = {
   tab: "ideas",
   held: null, // piece type picked up from the palette
   picked: null, // piece on the mat that is selected
+  carrying: null, // {id, touch} while a piece is dragged out of the palette
   moving: null, // {piece, rest} while a piece is dragged
   colour: "auto",
   edge: 0,
@@ -316,8 +317,8 @@ function drawGhost() {
 }
 /** The floating buttons: for the ghost of a held piece, or for the selected piece. */
 function drawBar() {
-  const ghost = state.held && !state.moving && state.snaps[state.at];
-  const picked = !state.moving && !ghost && state.step === null && state.picked;
+  const ghost = state.held && !state.carrying && !state.moving && state.snaps[state.at];
+  const picked = !state.moving && !state.carrying && !ghost && state.step === null && state.picked;
   $("placer").hidden = !ghost && !picked;
   $("place").hidden = !ghost;
   $("remove").hidden = !picked;
@@ -507,7 +508,8 @@ addEventListener("keydown", (e) => {
   if (k === "f") flip();
   if (k === "delete" || k === "backspace") removePicked();
   if (k === "escape") {
-    if (state.moving) endMove(false);
+    if (state.carrying) endCarry(null);
+    else if (state.moving) endMove(false);
     else if (state.held) hold(null);
     else pick(null);
   }
@@ -610,7 +612,7 @@ function hold(t) {
   canvas.style.cursor = t ? "crosshair" : "";
   $("help").textContent = t
     ? "Point at an edge, a ring tile or the mat, then click to snap it on. To stop adding, click the piece here again or press Esc."
-    : "Drag a piece to move it. Click a piece to turn, recolour or remove it. Drag the mat to spin the view.";
+    : "Drag a part onto the mat, or click it to add several. Drag a placed piece to move it, or click it to turn, recolour or remove it. Drag the mat to spin the view.";
   drawPalette();
 }
 
@@ -628,9 +630,112 @@ function drawPalette() {
     }</span><b>${left}</b></button>`;
   }).join("");
 }
+// ----- dragging a piece out of the palette -----
+
+const palette = $("palette");
+let grab = null; // a press that may become a drag
+let justCarried = false;
+
+/** With a finger, aim a little above it so the piece stays visible. */
+const aimPoint = (e) => ({ x: e.clientX, y: e.clientY - (grab.touch ? 44 : 0) });
+
+function startCarry() {
+  closeSteps();
+  play("lift");
+  state.carrying = grab;
+  // The palette is not redrawn until the drop: replacing the pressed button would end the touch.
+  Object.assign(state, { held: grab.type, picked: null, edge: 0, variant: null });
+  show();
+  palette.setPointerCapture(grab.id);
+  $("carry").innerHTML = icon(
+    grab.type,
+    state.colour === "auto" ? "#ffcc00" : COLOURS[state.colour],
+  );
+  document.body.classList.add("carrying");
+}
+function carry({ x, y }) {
+  const r = canvas.getBoundingClientRect();
+  const over = x > r.left && x < r.right && y > r.top && y < r.bottom;
+  if (over) hover(x, y);
+  else clearGhost();
+  // Show the loose icon until the piece finds somewhere to snap.
+  $("carry").hidden = state.snaps.length > 0;
+  $("carry").style.translate = `${x}px ${y}px`;
+  return over;
+}
+/** Let go at a point, or pass null to cancel. */
+function endCarry(point) {
+  const over = point && carry(point);
+  const { snaps, at, why } = state;
+  if (over && snaps.length) place();
+  const put = snaps[at]?.pieces.at(-1);
+  state.carrying = null;
+  grab = null;
+  $("carry").hidden = true;
+  document.body.classList.remove("carrying");
+  hold(null);
+  // Leave it selected, ready to turn or recolour.
+  pick(over && state.pieces.includes(put) ? put : null);
+  if (over && !snaps.length && why) toast(why);
+}
+
+palette.addEventListener("pointerdown", (e) => {
+  const b = e.target.closest("button");
+  if (!b || b.disabled || e.button !== 0 || grab) return;
+  const touch = e.pointerType === "touch";
+  grab = {
+    type: b.dataset.type,
+    id: e.pointerId,
+    x: e.clientX,
+    y: e.clientY,
+    touch,
+    ready: !touch,
+  };
+  justCarried = false;
+  if (touch) {
+    // A quick swipe scrolls the list; a short press picks the piece up.
+    const mine = grab;
+    setTimeout(() => {
+      if (grab !== mine) return;
+      mine.ready = true;
+      startCarry();
+      carry({ x: mine.x, y: mine.y - 44 });
+    }, 260);
+  }
+});
+// Followed across the whole window, since a quick flick can leave the list in one step.
+addEventListener("pointermove", (e) => {
+  if (!grab || e.pointerId !== grab.id) return;
+  const far = Math.hypot(e.clientX - grab.x, e.clientY - grab.y) > 7;
+  if (!state.carrying) {
+    if (!far) return;
+    if (!grab.ready) return void (grab = null);
+    startCarry();
+  }
+  if (far) grab.moved = true;
+  carry(aimPoint(e));
+});
+addEventListener("pointerup", (e) => {
+  if (!grab || e.pointerId !== grab.id) return;
+  if (!state.carrying) return void (grab = null);
+  // Pressing and letting go without moving is just a slow tap.
+  justCarried = grab.moved;
+  endCarry(grab.moved ? aimPoint(e) : null);
+});
+addEventListener("pointercancel", (e) => {
+  if (!grab || e.pointerId !== grab.id) return;
+  if (state.carrying) endCarry(null);
+  grab = null;
+});
+// Once a piece is picked up, the finger moves it rather than scrolling the list.
+palette.addEventListener("touchmove", (e) => state.carrying && e.preventDefault(), {
+  passive: false,
+});
+palette.addEventListener("contextmenu", (e) => e.preventDefault());
+
 $("palette").onclick = (e) => {
   const b = e.target.closest("button");
-  if (!b) return;
+  if (!b || justCarried) return void (justCarried = false);
   closeSteps();
   hold(b.dataset.type === state.held ? null : b.dataset.type);
   show();

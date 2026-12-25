@@ -273,6 +273,29 @@ fieldset {
 #palette .over b {
   color: #e5262b;
 }
+#palette button {
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+#carry {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+#carry svg {
+  width: 76px;
+  height: 62px;
+  margin: -31px 0 0 -38px;
+  display: block;
+  filter: drop-shadow(0 5px 6px #0005);
+}
+.carrying, .carrying * {
+  cursor: grabbing !important;
+}
 #swatches {
   display: grid;
   grid-template-columns: repeat(9, minmax(0, 1fr));

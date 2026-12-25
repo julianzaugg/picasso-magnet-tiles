@@ -9,7 +9,7 @@ Open https://julianzaugg.com/picasso-magnet-tiles/ in any browser, including on 
 To run it without the internet, download `magnet-tiles.html` and double-click it.
 
 - **Ideas**: open a ready-made design, or press "Surprise me" to invent a marble run, castle, city or flat pattern from the pieces you own.
-- **Build**: pick a piece, point at an edge, a ring tile or the mat, and click to snap it in. Press R to turn it and F to use a different edge.
+- **Build**: drag a part onto the mat, or click a part and then click where each one should go. Press R to turn it and F to use a different edge.
   Drag a piece to move it, or click it to turn, recolour or remove it.
 - **Saved**: keep builds in this browser, export them, or import a design file.
 - **Build it step by step**: follow a design a few pieces at a time.
