@@ -28,6 +28,31 @@ function cottage() {
   return b.pieces;
 }
 
+function dollsHouse() {
+  const b = new Builder();
+  const window = (c, style, axis, x, y, z) =>
+    b.wall("frame", "clear", axis, x, y, z).window(c, style);
+  // Two storeys, three rooms wide and one deep. The back is left open to play inside.
+  window("yellow", 0, "z", 0, 0, 1);
+  b.wall("frame", "clear", "z", 1, 0, 1).doors("pink", 0, 1);
+  window("orange", 3, "z", 2, 0, 1);
+  window("sky", 1, "z", 0, 1, 1);
+  b.wall("frame", "clear", "z", 1, 1, 1).doors("purple", 1, 1);
+  window("green", 4, "z", 2, 1, 1);
+  for (const [x, c] of [[0, "sky"], [1, "yellow"], [2, "sky"], [3, "yellow"]]) {
+    b.wall("square", c, "x", x, 0, 0).wall("square", c === "sky" ? "yellow" : "sky", "x", x, 1, 0);
+  }
+  for (const x of [0, 1, 2]) {
+    b.floor("square", "green", x, 0, 0).floor("square", "orange", x, 1, 0)
+      .floor("square", "red", x, 2, 0);
+  }
+  // A path to the door, a balcony over it and a row of gables.
+  b.floor("square", "pink", 1, 0, 1).floor("square", "blue", 1, 1, 1);
+  b.spike("tri", "red", "z", 0, 2, 1).spike("tri", "orange", "z", 1, 2, 1)
+    .spike("tri", "red", "z", 2, 2, 1);
+  return b.pieces;
+}
+
 function rocket() {
   const b = new Builder();
   const cols = [["red", "red"], ["yellow", "yellow"], ["red", "red"]];
@@ -179,6 +204,14 @@ export const DESIGNS = [
     level: "Easy",
     note: "A first house: four walls, a pointy roof and a picket fence.",
     make: cottage,
+  },
+  {
+    id: "dolls-house",
+    name: "Doll's house",
+    theme: "Buildings",
+    level: "Medium",
+    note: "Four windows, doors that open and a balcony. Uses the windows and doors box.",
+    make: dollsHouse,
   },
   {
     id: "rocket",

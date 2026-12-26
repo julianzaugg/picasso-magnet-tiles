@@ -3,6 +3,7 @@ import { PIECES } from "./pieces.js";
 
 const disc = (x, y, r) =>
   `M${x - r} ${y}A${r} ${r} 0 1 1 ${x + r} ${y}A${r} ${r} 0 1 1 ${x - r} ${y}Z`;
+const box = (x, y, r) => `M${x - r} ${y - r}H${x + r}V${y + r}H${x - r}Z`;
 const TUBES = {
   long: "M5 22L49 22",
   short: "M16 22L38 22",
@@ -13,7 +14,7 @@ const TUBES = {
 
 /** Layers to paint in order: {d, fill?, stroke?, width?}. A fill is "tint", "solid" or "paper". */
 export function iconLayers(t) {
-  const { kind, poly, hole } = PIECES[t];
+  const { kind, poly, hole, opening } = PIECES[t];
   if (kind === "panel") {
     const s = t === "large" ? 17 : t === "tall" ? 19 : 26;
     const mid = (k) =>
@@ -21,21 +22,39 @@ export function iconLayers(t) {
     const at = ([x, y]) =>
       `${(27 + (x - mid(0)) * s).toFixed(2)} ${(22 - (y - mid(1)) * s).toFixed(2)}`;
     const out = [{ d: `M${poly.map(at).join("L")}Z`, fill: "tint", stroke: true, width: 4 }];
+    if (opening) out.push({ d: box(27, 22, 8.5), fill: "paper", stroke: true, width: 2.5 });
     if (hole) out.push({ d: disc(27, 22, 7.5), fill: "paper", stroke: true, width: 2.5 });
     return out;
   }
-  if (t === "funnel") {
+  if (t === "window") {
     return [
-      { d: disc(21, 21, 15), fill: "tint", stroke: true, width: 3 },
-      { d: disc(21, 21, 4), fill: "paper" },
-      { d: "M22 34L50 34", stroke: true, width: 8 },
+      { d: box(27, 22, 13), fill: "tint", stroke: true, width: 3.5 },
+      { d: "M27 9L27 35M14 22L40 22", stroke: true, width: 3 },
+    ];
+  }
+  if (t === "door") {
+    return [
+      { d: "M19 36L19 17A8 8 0 0 1 35 17L35 36Z", fill: "tint", stroke: true, width: 3.5 },
+      { d: disc(30.5, 25, 1.8), fill: "solid" },
+    ];
+  }
+  if (t === "funnel") {
+    // One outline, as it is moulded: the chute runs off the edge of the bowl.
+    return [
+      {
+        d: "M19 9L49 9L49 19L32.2 19A14.2 14.2 0 1 1 19 9Z",
+        fill: "tint",
+        stroke: true,
+        width: 3,
+      },
+      { d: disc(19, 23.2, 4), fill: "paper", stroke: true, width: 2.5 },
     ];
   }
   return [{ d: TUBES[t], stroke: true, width: 12 }];
 }
 
 export function icon(t, colour = "#7d86b5") {
-  const fills = { tint: `${colour}73`, paper: "var(--bg)" };
+  const fills = { tint: `${colour}73`, solid: colour, paper: "var(--bg)" };
   const paths = iconLayers(t).map((l) =>
     `<path d="${l.d}" fill="${fills[l.fill] ?? "none"}" stroke="${
       l.stroke ? colour : "none"

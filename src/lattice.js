@@ -1,6 +1,6 @@
 // A small vocabulary for describing builds on the tile grid.
 import { Vector3 } from "three";
-import { attachPanel, makePiece, pose, ringAt, UP } from "./geometry.js";
+import { attachPanel, insertOn, makePiece, pose, ringAt, UP } from "./geometry.js";
 import { PIECES } from "./pieces.js";
 
 export const v3 = (x, y, z) => new Vector3(x, y, z);
@@ -33,6 +33,19 @@ export class Builder {
     const C = (i) => (Array.isArray(cols) ? cols[i % cols.length] : cols);
     return this.wall(T(0), C(0), "z", x, y, z + w).wall(T(1), C(1), "x", x + w, y, z)
       .wall(T(2), C(2), "z", x, y, z).wall(T(3), C(3), "x", x, y, z);
+  }
+  /** Clip a window into the clear tile just added. */
+  window(c, style) {
+    this.pieces.push(insertOn(this.pieces.at(-1), { t: "window", c, style }));
+    return this;
+  }
+  /** Hang a pair of doors in the clear tile just added. `open`: 0 closed, 1 ajar, 2 wide. */
+  doors(c, style, open = 1, side = 1) {
+    const frame = this.pieces.at(-1);
+    for (const right of [false, true]) {
+      this.pieces.push(insertOn(frame, { t: "door", c, style, open, right }, side));
+    }
+    return this;
   }
   /** Upright triangle standing on a wall top or the floor. */
   spike(t, c, axis, x, y, z) {

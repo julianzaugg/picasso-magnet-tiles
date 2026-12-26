@@ -1,21 +1,32 @@
-import { bestRun } from "./marble.js";
+import { dropSpots, onMat, rodeOut } from "./physics.js";
 import {
   BOXES,
   boxTotals,
   COLOUR_NAMES,
   colourName,
   COLOURS,
+  comesInHalves,
   countParts,
   countPieces,
+  ENDLESS,
+  isFull,
   PIECES,
   shortfall,
+  STYLES,
   TYPES,
 } from "./pieces.js";
 import {
+  carryInserts,
   check,
+  clashes,
   edgeChoices,
+  frameOf,
   groundSnaps,
+  insertsIn,
+  insertSnaps,
+  isInsert,
   isPanel,
+  isTube,
   joined,
   panelSnaps,
   ringAt,
@@ -69,6 +80,11 @@ const state = {
   moving: null, // {piece, rest} while a piece is dragged
   colour: "auto",
   edge: 0,
+  full: store.get("full", false) === true, // put pipes down as closed tubes, two halves at a time
+  style: 0, // pattern of the window or door in hand
+  spots: [], // where a marble can go in, highest first
+  spot: null, // id of the one that was chosen
+  choosing: false,
   variant: null, // id of the snap the user turned to
   snaps: [],
   at: 0,
@@ -76,11 +92,13 @@ const state = {
   step: null,
   theme: store.get("theme", "marble"),
   size: store.get("size", "medium"),
-  boxes: store.get("boxes", ["pt100", "ptg100"]),
+  boxes: store.get("boxes", Object.keys(BOXES)),
+  endless: store.get("endless", false) === true,
+  limit: store.get("limit", 150),
   counts: store.get("counts", null),
   saves: store.get("saves", []),
 };
-const stock = () => state.counts ?? boxTotals(state.boxes);
+const stock = () => state.endless ? ENDLESS : state.counts ?? boxTotals(state.boxes);
 const stage = new Stage($("view"));
 
 let toastTimer;
@@ -127,12 +145,12 @@ function open(pieces, name, design = null) {
 }
 
 let health = { floating: [], wobbly: [], split: [], bareEnds: 0 };
-let run = null;
 
 function refresh() {
   stage.clearMarbles();
   health = check(state.pieces);
-  run = bestRun(state.pieces);
+  state.spots = dropSpots(state.pieces);
+  if (!state.spots.length) state.choosing = false;
   if (!state.pieces.includes(state.picked)) state.picked = null;
   clearGhost();
   show();
@@ -142,7 +160,8 @@ function refresh() {
   $("redo").disabled = !state.redo.length;
   $("clear").disabled = $("fit").disabled = !state.pieces.length;
   $("steps-open").hidden = state.pieces.length < 2;
-  $("marble").hidden = !run;
+  $("marble").hidden = $("choose").hidden = !state.spots.length;
+  drawSpots();
   for (const k of ["pdf", "picture", "file"]) $(`export-${k}`).disabled = !state.pieces.length;
   $("name").textContent = state.name;
   if (document.activeElement !== $("save-name")) $("save-name").value = state.name;
@@ -204,6 +223,7 @@ $("status").onclick = () => {
 // ---------- placing pieces ----------
 
 const autoColour = (host) => {
+  if (inHand() === "frame") return "clear";
   if (state.moving) return state.moving.piece.c;
   if (state.colour !== "auto") return state.colour;
   const near = new Set(
@@ -218,22 +238,43 @@ const autoColour = (host) => {
 };
 
 const inHand = () => state.moving?.piece.t ?? state.held;
+const leftOf = (t) => stock()[t] - countPieces(state.pieces)[t];
+/** Is the pipe in hand a closed tube? With one half left, there is only a half to put down. */
+const fullInHand = () =>
+  state.moving
+    ? isFull(state.moving.piece)
+    : state.full && comesInHalves(state.held) && leftOf(state.held) >= 2;
 
 /** Work out where the piece in hand would click into place under the pointer. */
 function aim(x, y) {
-  const hit = stage.pick(x, y);
   const t = inHand();
+  const hit = stage.pick(x, y, isInsert(t));
   const all = state.moving?.rest ?? state.pieces;
+  const full = comesInHalves(t) ? fullInHand() : undefined;
   if (!hit) return { snaps: [] };
   if (!hit.piece) {
+    if (isInsert(t)) return { snaps: [], why: "Windows and doors clip into clear frame tiles." };
     return {
-      snaps: groundSnaps(t, autoColour(), hit.point, all).map((s) => ({ ...s, pieces: [s.piece] })),
+      snaps: groundSnaps(t, autoColour(), hit.point, all, full).map((s) => ({
+        ...s,
+        pieces: [s.piece],
+      })),
     };
   }
-  const host = hit.piece;
+  // Pointing at a window or door means pointing at the clear tile it is in.
+  const host = isInsert(hit.piece.t) ? frameOf(hit.piece, all) ?? hit.piece : hit.piece;
   const c = autoColour(host);
   const wrap = (list, extra = []) => list.map((s) => ({ ...s, pieces: [...extra, s.piece] }));
   const w = world(host);
+
+  if (isInsert(t)) {
+    if (host.t !== "frame") {
+      return { snaps: [], why: "Windows and doors clip into clear frame tiles." };
+    }
+    const style = state.moving?.piece.style ?? state.style;
+    const snaps = insertSnaps(t, c, host, hit.point, all, style);
+    return { snaps: wrap(snaps), why: "That clear tile is already full." };
+  }
 
   if (isPanel(t) && isPanel(host.t)) {
     return { snaps: wrap(panelSnaps(t, c, host, hit.point, all, state.edge)) };
@@ -247,16 +288,23 @@ function aim(x, y) {
     const eye = stage.camera.position.clone().sub(w.centre);
     const front = Math.sign(eye.dot(w.normal)) || 1;
     for (const s of [front, -front]) {
-      const snaps = tubeSnaps(t, c, w.centre, w.normal.clone().multiplyScalar(s), all);
+      const snaps = tubeSnaps(t, c, w.centre, w.normal.clone().multiplyScalar(s), all, full);
       if (snaps.length) return { snaps: wrap(snaps) };
     }
     return { snaps: [], why: "No room for that tube here." };
   }
 
-  // The pointer is over a tube: use its nearest open end.
+  // The pointer is over a single half: a matching half dropped on its middle closes it into a tube.
+  const reach = Math.min(...w.ports.map((o) => o.p.distanceTo(hit.point)));
+  const pair = t === host.t && full === false && !isFull(host)
+    ? [{ id: "pair", pieces: [{ ...host, full: true }], swap: host }]
+    : [];
+  if (pair.length && reach > 0.28 * w.ports[0].p.distanceTo(w.ports[1].p)) return { snaps: pair };
+
+  // Otherwise use its nearest open end.
   const taken = (o) =>
     all.some((p) =>
-      p !== host && !isPanel(p.t) && world(p).ports.some((q) => q.p.distanceTo(o.p) < 0.05)
+      p !== host && isTube(p.t) && world(p).ports.some((q) => q.p.distanceTo(o.p) < 0.05)
     );
   const ringed = (o) => all.some((p) => p.t === "ring" && world(p).centre.distanceTo(o.p) < 0.05);
   const ends = [...w.ports].sort((a, b) => a.p.distanceTo(hit.point) - b.p.distanceTo(hit.point));
@@ -268,15 +316,18 @@ function aim(x, y) {
   if (isPanel(t)) return { snaps: [], why: "Only ring tiles fit on the end of a tube." };
   for (const o of ends) {
     if (taken(o)) continue;
-    const extra = ringed(o) ? [] : [ringAt(autoColour(host), o.p, o.d)];
-    const snaps = tubeSnaps(t, c, o.p, o.d, all);
+    // Add the ring tile that joins them, if there is one to spare.
+    const joint = ringAt(autoColour(host), o.p, o.d);
+    const extra = ringed(o) || leftOf("ring") < 1 || clashes(joint, all) ? [] : [joint];
+    const snaps = tubeSnaps(t, c, o.p, o.d, all, full);
     if (snaps.length) return { snaps: wrap(snaps, extra) };
   }
+  if (pair.length) return { snaps: pair };
   return { snaps: [], why: "No open end with room on this tube." };
 }
 
 function hover(x, y) {
-  if (!inHand() || state.step !== null) return;
+  if (!inHand() || state.step !== null || state.choosing) return;
   if (!state.moving && noneLeft()) return clearGhost();
   const { snaps, why } = aim(x, y);
   state.snaps = snaps;
@@ -288,6 +339,7 @@ function hover(x, y) {
     // Keep a moved piece facing the way it was, if that fits here.
     const was = state.moving.piece;
     const facing = (p) => {
+      if (p.t === "door") return p.open === was.open ? 2 : 0;
       const same = Math.abs(p.q.reduce((sum, v, i) => sum + v * was.q[i], 0)) > 0.999;
       return same
         ? 2
@@ -300,21 +352,23 @@ function hover(x, y) {
   }
   drawGhost();
 }
-const noneLeft = () => countPieces(state.pieces)[state.held] >= stock()[state.held];
+const noneLeft = () => leftOf(state.held) < 1;
 const usedUp = (t) => {
-  const left = stock()[t] - countPieces(state.pieces)[t];
   toast(
-    left > 0
-      ? "This spot needs two halves, and you only have one left."
+    leftOf(t) > 0
+      ? "A full tube takes two halves, and you only have one left."
       : `You have used every ${PIECES[t].name.toLowerCase()} in your boxes.`,
   );
 };
 
 function drawGhost() {
   const s = state.snaps[state.at];
-  stage.showGhost(s?.pieces ?? []);
+  stage.showGhost(s ? [...s.pieces, ...riders(s)] : []);
   drawBar();
 }
+/** Windows and doors that come along when their clear tile is moved. */
+const riders = (s) =>
+  state.moving ? carryInserts(state.moving.piece, s.pieces.at(-1), state.moving.inserts) : [];
 /** The floating buttons: for the ghost of a held piece, or for the selected piece. */
 function drawBar() {
   const ghost = state.held && !state.carrying && !state.moving && state.snaps[state.at];
@@ -327,7 +381,15 @@ function drawBar() {
     : picked
     ? turnsFor(picked, others(picked)).length < 2
     : true;
-  $("flip").hidden = !ghost || !isPanel(state.held) || edgeChoices(state.held).length < 2;
+  const t = ghost ? state.held : picked ? picked.t : null;
+  const patterned = t === "door" || (t === "window" && !ghost);
+  $("flip").hidden = !patterned && !(ghost && isPanel(t) && edgeChoices(t).length > 1);
+  $("flip-name").textContent = patterned ? "Pattern" : "Other edge";
+  // The label says what pressing it gives you.
+  $("halve").hidden = !t || !comesInHalves(t) || state.snaps[state.at]?.id === "pair";
+  $("halve-name").textContent = (ghost ? fullInHand() : t && isFull(picked))
+    ? "Use half"
+    : "Full tube";
 }
 function clearGhost() {
   state.snaps = [];
@@ -342,15 +404,42 @@ function turn(by = 1) {
   drawGhost();
 }
 function flip() {
+  const { picked } = state;
+  if (picked && isInsert(picked.t)) {
+    play("turn");
+    return replacePicked({ ...picked, style: ((picked.style ?? 0) + 1) % STYLES });
+  }
   if (!state.held) return;
+  if (isInsert(state.held)) state.style = (state.style + 1) % STYLES;
   const n = edgeChoices(state.held).length;
   state.edge = (state.edge + 1) % n;
   if (state.target) hover(state.target.x, state.target.y);
 }
+/** Swap between a single half and a full tube, for the pipe in hand or the one selected. */
+function halve() {
+  const { picked } = state;
+  if (picked && comesInHalves(picked.t)) {
+    const next = { ...picked, full: !isFull(picked) };
+    if (next.full && leftOf(picked.t) < 1) return usedUp(picked.t);
+    play(next.full ? "snap" : "remove");
+    return replacePicked(next);
+  }
+  if (state.held && comesInHalves(state.held)) setFull(!state.full);
+}
+function setFull(full) {
+  state.full = full;
+  state.variant = null;
+  store.set("full", full);
+  play("turn");
+  drawPipes();
+  if (state.target) hover(state.target.x, state.target.y);
+}
+
 function place() {
   const s = state.snaps[state.at];
   if (!s) return;
-  const next = [...(state.moving?.rest ?? state.pieces), ...s.pieces];
+  const rest = (state.moving?.rest ?? state.pieces).filter((p) => p !== s.swap);
+  const next = [...rest, ...s.pieces, ...riders(s)];
   const short = shortfall(next, stock());
   const before = shortfall(state.pieces, stock());
   const gone = Object.keys(short).find((t) => short[t] > (before[t] ?? 0));
@@ -361,7 +450,11 @@ function place() {
 
 // ---------- pieces already on the mat ----------
 
-const others = (piece) => state.pieces.filter((p) => p !== piece);
+/** Everything else on the mat. A clear tile's windows and doors count as part of it. */
+const others = (piece) => {
+  const inserts = new Set(insertsIn(piece, state.pieces));
+  return state.pieces.filter((p) => p !== piece && !inserts.has(p));
+};
 
 function pick(piece) {
   state.picked = piece;
@@ -370,10 +463,13 @@ function pick(piece) {
 }
 /** Swap the selected piece for a changed one and keep it selected. */
 function replacePicked(piece) {
-  commit(state.pieces.map((p) => (p === state.picked ? piece : p)), {
-    design: null,
-    picked: piece,
-  });
+  const was = state.picked;
+  const inserts = insertsIn(was, state.pieces);
+  const moved = carryInserts(was, piece, inserts);
+  commit(
+    state.pieces.map((p) => (p === was ? piece : moved[inserts.indexOf(p)] ?? p)),
+    { design: null, picked: piece },
+  );
 }
 function turnPicked(by) {
   if (!state.picked) return;
@@ -392,7 +488,8 @@ function removePicked() {
 function startMove(piece) {
   play("lift");
   hold(null);
-  Object.assign(state, { picked: null, variant: null, moving: { piece, rest: others(piece) } });
+  Object.assign(state, { picked: null, variant: null, moving: null });
+  state.moving = { piece, rest: others(piece), inserts: insertsIn(piece, state.pieces) };
   stage.clearMarbles();
   show();
   canvas.style.cursor = "grabbing";
@@ -422,7 +519,7 @@ function endMove(drop) {
 const canvas = $("view");
 let press = null;
 let lastTap = null;
-const canEdit = () => state.tab === "build" && state.step === null;
+const canEdit = () => state.tab === "build" && state.step === null && !state.choosing;
 
 // Runs before the camera controls see the press, so a press on a piece moves it, not the view.
 $("stage").addEventListener("pointerdown", (e) => {
@@ -447,7 +544,9 @@ canvas.addEventListener("pointermove", (e) => {
   if (state.moving) hover(e.clientX, e.clientY);
   else if (e.pointerType !== "touch" && !e.buttons) {
     hover(e.clientX, e.clientY);
-    if (canEdit() && !state.held) {
+    if (state.choosing) {
+      canvas.style.cursor = stage.pickSpot(e.clientX, e.clientY) ? "pointer" : "";
+    } else if (canEdit() && !state.held) {
       canvas.style.cursor = stage.pick(e.clientX, e.clientY)?.piece ? "grab" : "";
     }
   }
@@ -463,7 +562,17 @@ function release(e, drop) {
   press = null;
   stage.controls.enabled = true;
   if (state.moving) return endMove(drop);
-  if (!drop || p.moved || e.button !== 0 || !canEdit()) return;
+  if (!drop || p.moved || e.button !== 0) return;
+  if (state.choosing) {
+    const spot = stage.pickSpot(e.clientX, e.clientY);
+    if (spot) {
+      state.spot = spot.id;
+      drawSpots();
+      dropMarble();
+    }
+    return;
+  }
+  if (!canEdit()) return;
   if (!state.held) return pick(p.piece === state.picked ? null : p.piece);
   const { clientX: x, clientY: y } = e;
   if (noneLeft()) return usedUp(state.held);
@@ -487,6 +596,7 @@ canvas.addEventListener("pointercancel", (e) => release(e, false));
 $("remove").onclick = removePicked;
 $("turn").onclick = () => turn();
 $("flip").onclick = flip;
+$("halve").onclick = halve;
 $("place").onclick = place;
 
 addEventListener("keydown", (e) => {
@@ -506,9 +616,11 @@ addEventListener("keydown", (e) => {
   }
   if (k === "r") turn(e.shiftKey ? -1 : 1);
   if (k === "f") flip();
+  if (k === "h") halve();
   if (k === "delete" || k === "backspace") removePicked();
   if (k === "escape") {
-    if (state.carrying) endCarry(null);
+    if (state.choosing) choose(false);
+    else if (state.carrying) endCarry(null);
     else if (state.moving) endMove(false);
     else if (state.held) hold(null);
     else pick(null);
@@ -530,6 +642,7 @@ addEventListener("resize", clearEdges);
 
 function openSteps() {
   hold(null);
+  choose(false);
   state.picked = null;
   steps = makeSteps(state.pieces);
   $("step-range").max = steps.length;
@@ -585,33 +698,78 @@ $("step-range").oninput = (e) => setStep(+e.target.value);
 let ball = 0;
 stage.onTick = tick;
 stage.onJoint = joint;
-$("marble").onclick = () => {
-  if (!run) return;
-  const end = {
-    stuck: "The marble ran out of puff. Give it more of a drop before that spot.",
-    blocked: "A solid tile is in the way. Swap it for a ring tile.",
-    loop: "The marble is going round in circles.",
-  }[run.end];
-  stage.drop(
-    run,
-    ["red", "blue", "yellow", "green", "purple"][ball++ % 5],
-    () => {
-      play(end ? "stuck" : "finish");
-      if (end) toast(end);
-    },
+
+/** Where the next marble goes in: the chosen spot, or else the highest one. */
+const dropSpot = () => state.spots.find((s) => s.id === state.spot) ?? state.spots[0];
+
+function drawSpots() {
+  stage.showSpots(state.choosing ? state.spots : [], dropSpot()?.id);
+  $("choose").setAttribute("aria-pressed", state.choosing);
+}
+function choose(on) {
+  if (state.choosing === on) return;
+  state.choosing = on;
+  if (on) {
+    hold(null);
+    pick(null);
+    toast(
+      state.spots.length > 1
+        ? "Tap an arrow to drop marbles there. The yellow one is in use."
+        : "This build has one place for a marble to go in.",
+    );
+  }
+  canvas.style.cursor = "";
+  drawSpots();
+}
+$("choose").onclick = () => choose(!state.choosing);
+
+/** What went wrong, or null if the marble rolled out of the end of its run. */
+function mishap(marble, start) {
+  if (onMat(marble)) {
+    if (rodeOut(marble, state.pieces, start)) return null;
+    if (marble.on?.t === "funnel") {
+      return "The marble shot over the edge of a funnel. Give it less of a drop before that.";
+    }
+    return marble.on && comesInHalves(marble.on.t) && !isFull(marble.on)
+      ? "The marble fell out of an open half pipe. Make that one a full tube to keep it in."
+      : "The marble jumped off the track. A full tube would keep it in.";
+  }
+  const wall = state.pieces.some((p) =>
+    !isTube(p.t) && p.t !== "ring" && Math.abs(world(p).normal.y) < 0.5 &&
+    world(p).centre.distanceTo(marble.p) < 0.45
   );
-};
+  return wall
+    ? "A solid tile is in the way. Swap it for a ring tile."
+    : "The marble ran out of puff. Give it more of a drop before that spot.";
+}
+function dropMarble() {
+  const start = dropSpot();
+  if (!start) return;
+  stage.drop(start, ["red", "blue", "yellow", "green", "purple"][ball++ % 5], (marble) => {
+    const why = mishap(marble, start);
+    play(why ? "stuck" : "finish");
+    if (why) toast(why);
+  });
+}
+$("marble").onclick = dropMarble;
 
 // ---------- panels ----------
 
 /** Take a piece type from the palette, or put it back with null. */
 function hold(t) {
   Object.assign(state, { held: t, edge: 0, variant: null });
-  if (t) state.picked = null;
+  if (t) {
+    state.picked = null;
+    choose(false);
+  }
   clearGhost();
   canvas.style.cursor = t ? "crosshair" : "";
   $("help").textContent = t
-    ? "Point at an edge, a ring tile or the mat, then click to snap it on. To stop adding, click the piece here again or press Esc."
+    ? `${
+      isInsert(t)
+        ? "Point at a clear frame tile, then click to clip it in."
+        : "Point at an edge, a ring tile or the mat, then click to snap it on."
+    } To stop adding, click the piece here again or press Esc.`
     : "Drag a part onto the mat, or click it to add several. Drag a placed piece to move it, or click it to turn, recolour or remove it. Drag the mat to spin the view.";
   drawPalette();
 }
@@ -623,13 +781,25 @@ function drawPalette() {
   $("palette").innerHTML = TYPES.map((t) => {
     const left = have[t] - used[t];
     const on = state.held === t;
+    const count = left === Infinity ? "\u221e" : left;
     return `<button data-type="${t}" aria-pressed="${on}" class="${left < 0 ? "over" : ""}" ${
       left <= 0 && !on ? "disabled" : ""
-    }>${icon(t, on && !colour ? "#ffcc00" : colour)}<span>${
-      PIECES[t].name
-    }</span><b>${left}</b></button>`;
+    }>${
+      icon(t, on && (!colour || t === "frame") ? "#ffcc00" : t === "frame" ? undefined : colour)
+    }<span>${PIECES[t].name}</span><b${
+      left === Infinity ? ` aria-label="no limit"` : ""
+    }>${count}</b></button>`;
   }).join("");
 }
+function drawPipes() {
+  $("pipes").innerHTML = [[false, "One half"], [true, "Full tube"]].map(([full, name]) =>
+    `<button type="button" data-full="${full}" aria-pressed="${
+      full === state.full
+    }">${name}</button>`
+  ).join("");
+}
+$("pipes").onclick = (e) => e.target.dataset.full && setFull(e.target.dataset.full === "true");
+
 // ----- dragging a piece out of the palette -----
 
 const palette = $("palette");
@@ -740,7 +910,7 @@ $("swatches").onclick = (e) => {
   if (!e.target.dataset.c) return;
   state.colour = e.target.dataset.c;
   const { picked, colour } = state;
-  if (picked && colour !== "auto" && colour !== picked.c) {
+  if (picked && picked.t !== "frame" && colour !== "auto" && colour !== picked.c) {
     play("paint");
     replacePicked({ ...picked, c: colour });
   }
@@ -771,7 +941,26 @@ function drawInvent() {
     state.theme,
   );
   $("sizes").innerHTML = seg(SIZES, state.size);
+  // With endless pieces the size is whatever number you ask for.
+  $("size-set").hidden = state.endless;
+  $("limit-set").hidden = !state.endless;
+  $("limit").value = $("limit-range").value = state.limit;
+  const boxes = Object.keys(BOXES).filter((k) => state.boxes.includes(k));
+  $("using").textContent = state.endless
+    ? "Endless pieces"
+    : state.counts
+    ? "Using your own piece counts"
+    : boxes.length
+    ? `Using ${boxes.map((k) => k.toUpperCase()).join(", ").replace(/, (?=[^,]*$)/, " and ")}`
+    : "No boxes chosen";
 }
+const LIMIT = { least: 20, most: 400 };
+function setLimit(n) {
+  state.limit = Math.max(LIMIT.least, Math.min(LIMIT.most, Math.round(+n) || 150));
+  store.set("limit", state.limit);
+  $("limit").value = $("limit-range").value = state.limit;
+}
+$("limit").onchange = $("limit-range").oninput = (e) => setLimit(e.target.value);
 for (const [id, k] of [["themes", "theme"], ["sizes", "size"]]) {
   $(id).onclick = (e) => {
     if (!e.target.dataset.k) return;
@@ -787,12 +976,19 @@ $("invent").onsubmit = (e) => {
   b.textContent = "Thinking";
   setTimeout(() => {
     const seed = crypto.getRandomValues(new Uint32Array(1))[0];
-    const pieces = THEMES[state.theme].make(seed, stock(), state.size);
+    const pieces = THEMES[state.theme].make(
+      seed,
+      stock(),
+      state.size,
+      state.endless ? state.limit : Infinity,
+    );
     b.disabled = false;
     b.textContent = "Surprise me";
     if (!pieces) {
       return toast(
-        "There are not enough pieces in your boxes for that. Try a smaller size or another kind.",
+        state.endless
+          ? "That is too few pieces for this kind. Raise the number and try again."
+          : "There are not enough pieces in your boxes for that. Try a smaller size or another kind.",
       );
     }
     open(pieces, nameFor(state.theme, seed));
@@ -921,6 +1117,13 @@ function drawBoxes() {
       state.boxes.includes(k) ? "checked" : ""
     }>${b.name}</label>`
   ).join("");
+  $("endless").checked = state.endless;
+  $("counts-hint").hidden =
+    $("box-toggles").hidden =
+    $("counts").hidden =
+    $("counts-reset").hidden =
+      state.endless;
+  if (state.endless) return;
   $("counts").innerHTML = TYPES.map((t) =>
     `<label>${icon(t)}<span>${
       PIECES[t].name
@@ -929,9 +1132,16 @@ function drawBoxes() {
     }"></label>`
   ).join("");
 }
-$("boxes-open").onclick = () => {
+for (const b of document.querySelectorAll(".boxes-open")) {
+  b.onclick = () => {
+    drawBoxes();
+    $("boxes").showModal();
+  };
+}
+$("endless").onchange = (e) => {
+  state.endless = e.target.checked;
+  saveBoxes();
   drawBoxes();
-  $("boxes").showModal();
 };
 $("box-toggles").onchange = (e) => {
   const on = new Set(state.boxes);
@@ -956,6 +1166,8 @@ $("counts-reset").onclick = () => {
 function saveBoxes() {
   store.set("boxes", state.boxes);
   store.set("counts", state.counts);
+  store.set("endless", state.endless);
+  drawInvent();
   drawPalette();
   drawGallery();
   drawStatus();
@@ -1012,6 +1224,7 @@ new MutationObserver(retheme).observe(document.documentElement, {
 
 setTab("ideas");
 drawInvent();
+drawPipes();
 drawSwatches();
 drawGallery();
 drawSaves();

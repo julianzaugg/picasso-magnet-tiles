@@ -28,7 +28,7 @@ export async function buildSheet(name, pieces, picture) {
         x,
         y,
         scale,
-        color: l.fill === "tint" ? c : l.fill === "paper" ? PAPER : undefined,
+        color: l.fill === "tint" || l.fill === "solid" ? c : l.fill === "paper" ? PAPER : undefined,
         opacity: l.fill === "tint" ? 0.45 : 1,
         borderColor: l.stroke ? c : undefined,
         borderWidth: l.stroke ? l.width : 0,

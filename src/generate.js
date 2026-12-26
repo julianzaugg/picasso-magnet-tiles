@@ -1,7 +1,8 @@
 // "Surprise me": random builds that always fit inside the available pieces.
-import { check, clashes, components, isPanel, key, world } from "./geometry.js";
+import { check, clashes, components, insertOn, isPanel, key, world } from "./geometry.js";
 import { Builder, centre, DOWN, HEADINGS, UP, v3 } from "./lattice.js";
-import { shortfall } from "./pieces.js";
+import { runs } from "./physics.js";
+import { countParts, shortfall, STYLES } from "./pieces.js";
 
 /** Small seeded generator, so a design can be reproduced from its seed. */
 export function rng(seed) {
@@ -34,7 +35,8 @@ const SCHEMES = [
   ["red", "orange", "yellow", "green", "sky", "blue", "purple"],
 ];
 
-const fits = (pieces, stock) => Object.keys(shortfall(pieces, stock)).length === 0;
+const fits = (pieces, stock, limit) =>
+  countParts(pieces) <= limit && Object.keys(shortfall(pieces, stock)).length === 0;
 const sound = (pieces) => {
   const c = check(pieces);
   return !c.floating.length && !c.wobbly.length && !c.bareEnds;
@@ -48,10 +50,18 @@ const RUN_SIZE = {
   medium: { top: [3, 5], moves: [7, 12] },
   large: { top: [4, 7], moves: [10, 20] },
 };
+// Each generator takes a size, or a most-pieces limit to fill instead when there is no box to empty.
+const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, Math.round(x)));
+const runSize = (size, limit) =>
+  limit === Infinity ? RUN_SIZE[size] : {
+    top: [clamp(limit / 45, 1, 5), clamp(limit / 22, 2, 10)],
+    moves: [clamp(limit / 16, 1, 30), clamp(limit / 6, 3, 60)],
+  };
 
-function walk(R, stock, size) {
-  const top = R.int(...RUN_SIZE[size].top);
-  const maxMoves = R.int(...RUN_SIZE[size].moves);
+function walk(R, stock, size, limit) {
+  const spec = runSize(size, limit);
+  const top = R.int(...spec.top);
+  const maxMoves = R.int(...spec.moves);
   const left = { ...stock };
   const cols = R.pick(SCHEMES);
   let ci = 0;
@@ -269,23 +279,24 @@ function walk(R, stock, size) {
   const variety = new Set(kinds).size;
   return {
     pieces: b.pieces,
-    score: kinds.length + variety * 2 + (kinds.includes("funnel") ? 3 : 0) + R() * 3,
+    // With a limit to fill, bigger is better.
+    score: (limit === Infinity ? kinds.length : (countParts(b.pieces) / limit) * 40) + variety * 2 +
+      (kinds.includes("funnel") ? 3 : 0) + R() * 3,
   };
 }
 
-export function marbleRun(seed, stock, size = "medium") {
+export function marbleRun(seed, stock, size = "medium", limit = Infinity) {
   const R = rng(seed);
-  let best = null;
-  let found = 0;
-  for (let i = 0; i < 1500 && found < 12; i++) {
-    const r = walk(R, stock, size);
-    if (!r || !fits(r.pieces, stock)) continue;
-    if (best && r.score <= best.score) continue;
+  const found = [];
+  for (let i = 0; i < 1500 && found.length < 12; i++) {
+    const r = walk(R, stock, size, limit);
+    if (!r || !fits(r.pieces, stock, limit)) continue;
+    if (found.length && r.score <= found.at(-1).score) continue;
     if (anyClash(r.pieces) || !sound(r.pieces)) continue;
-    best = r;
-    found++;
+    found.push(r);
   }
-  return best?.pieces ?? null;
+  // Best first, and only if a marble really gets to the bottom.
+  return found.reverse().find((r) => runs(r.pieces))?.pieces ?? null;
 }
 
 function anyClash(pieces) {
@@ -294,9 +305,64 @@ function anyClash(pieces) {
 
 // ---------- castles ----------
 
-export function castle(seed, stock, size = "medium") {
+/** The fullest of several tries, for builds with a piece limit; otherwise the first that works. */
+function pickFullest(tries, limit, attempt) {
+  let best = null;
+  let most = 0;
+  for (let i = 0; i < tries; i++) {
+    const pieces = attempt(most);
+    if (!pieces) continue;
+    if (limit === Infinity) return pieces;
+    best = pieces;
+    most = countParts(pieces);
+    if (most > limit * 0.9) break;
+  }
+  return best;
+}
+const holds = (pieces, stock, limit, most) =>
+  countParts(pieces) > most && fits(pieces, stock, limit) && !anyClash(pieces) && sound(pieces);
+
+/** Swap some walls for clear tiles with doors at the bottom and windows higher up. */
+function glaze(R, pieces, stock, cols) {
+  const left = { ...stock };
+  if (!(left.frame > 0)) return pieces;
+  const extra = [];
+  const seen = { door: 0, window: 0 };
+  const most = R.int(4, 10); // enough to notice, few enough to keep it colourful
+  const swapped = R.shuffle(pieces.map((_, i) => i)).filter((i) => {
+    const p = pieces[i];
+    if (p.t !== "square" && p.t !== "ring") return false;
+    const w = world(p);
+    if (Math.abs(w.normal.y) > 0.5 || left.frame < 1 || seen.door + seen.window >= most) {
+      return false;
+    }
+    const low = w.minY < 0.02;
+    if (low ? left.door < 2 || seen.door >= 3 : left.window < 1) return false;
+    const frame = { ...p, t: "frame", c: "clear" };
+    const c = R.pick(cols);
+    const style = R.int(0, STYLES - 1);
+    // Doors swing outwards, away from the middle of the tower they belong to.
+    const inserts = low
+      ? [false, true].map((right) => insertOn(frame, { t: "door", c, style, open: 1, right }))
+      : [insertOn(frame, { t: "window", c, style })];
+    const rest = pieces.filter((q) => q !== p);
+    if (inserts.some((q) => clashes(q, rest) || clashes(q, extra))) return false;
+    left.frame--;
+    left[low ? "door" : "window"] -= inserts.length;
+    seen[low ? "door" : "window"]++;
+    extra.push(...inserts);
+    return true;
+  });
+  const swap = new Set(swapped);
+  return [
+    ...pieces.map((p, i) => (swap.has(i) ? { ...p, t: "frame", c: "clear" } : p)),
+    ...extra,
+  ];
+}
+
+export function castle(seed, stock, size = "medium", limit = Infinity) {
   const R = rng(seed);
-  for (let i = 0; i < 300; i++) {
+  return pickFullest(limit === Infinity ? 300 : 120, limit, (most) => {
     const left = { ...stock };
     const cols = R.shuffle(R.pick(SCHEMES));
     const b = new Builder();
@@ -308,11 +374,14 @@ export function castle(seed, stock, size = "medium") {
       : left.square > 0
       ? (left.square--, "square")
       : (left.ring--, "ring"));
-    const span = { small: 1, medium: 2, large: 2 }[size];
-    const hMax = { small: 2, medium: 2, large: 4 }[size];
+    const free = limit < Infinity;
+    const span = free ? R.int(1, clamp(limit / 30, 1, 9)) : { small: 1, medium: 2, large: 2 }[size];
+    const hMax = free
+      ? R.int(1, clamp(limit / 22, 1, 16))
+      : { small: 2, medium: 2, large: 4 }[size];
     const w = span + 2;
     const corners = [[0, 0], [w - 1, 0], [0, w - 1], [w - 1, w - 1]];
-    const n = size === "small" ? 2 : 4;
+    const n = (free ? limit < 60 : size === "small") ? 2 : 4;
     const front = R.int(1, hMax);
     const back = R.int(front, hMax);
     const roofs = R.shuffle(["tall", "tri", "tall", "tri"]);
@@ -342,41 +411,46 @@ export function castle(seed, stock, size = "medium") {
         if (span !== 2) wall("z", s, w, s);
       }
     }
-    if (n === 4 && span === 2) {
+    if (n === 4 && span >= 2) {
       // The front stays open; a keep of large squares fills the courtyard.
       if (left.large >= 5) {
         left.large -= 5;
-        b.box("large", [c(1), c(2), c(3), c(0)], 1, 0, 1, 2).floor("large", c(2), 1, 2, 1);
-        if (size === "large" && left.tall >= 4) {
-          const x = 1;
-          b.box([S(1), S(0), S(1), S(0)], [c(0), c(3)], x, 2, 1);
+        const x = 1 + Math.floor((span - 2) / 2);
+        b.box("large", [c(1), c(2), c(3), c(0)], x, 0, x, 2).floor("large", c(2), x, 2, x);
+        if ((free || size === "large") && left.tall >= 4) {
+          b.box([S(1), S(0), S(1), S(0)], [c(0), c(3)], x, 2, x);
           left.tall -= 4;
-          b.pyramid("tall", [c(1), c(2)], x, 3, 1);
+          b.pyramid("tall", [c(1), c(2)], x, 3, x);
         }
       }
     }
-    if (Object.values(left).some((v) => v < 0)) continue;
-    if (!fits(b.pieces, stock) || anyClash(b.pieces) || !sound(b.pieces)) continue;
-    return b.pieces;
-  }
-  return null;
+    if (Object.values(left).some((v) => v < 0)) return null;
+    const pieces = glaze(R, b.pieces, stock, cols);
+    return holds(pieces, stock, limit, most) ? pieces : null;
+  });
 }
 
 // ---------- towers ----------
 
-export function city(seed, stock, size = "medium") {
+export function city(seed, stock, size = "medium", limit = Infinity) {
   const R = rng(seed);
-  const spec = { small: [2, 2, 3], medium: [3, 3, 4], large: [5, 3, 5] }[size];
-  for (let i = 0; i < 400; i++) {
+  const spec = limit < Infinity
+    ? [clamp(limit / 24, 1, 24), clamp(limit / 30, 1, 7)]
+    : { small: [2, 2], medium: [3, 3], large: [5, 3] }[size];
+  const across = Math.max(3, Math.ceil(Math.sqrt(spec[0] + 1)));
+  return pickFullest(limit === Infinity ? 400 : 120, limit, (most) => {
     const left = { ...stock };
     const b = new Builder();
     const cols = R.pick(SCHEMES);
     const c = (j) => cols[j % cols.length];
-    const spots = R.shuffle([0, 1, 2, 3, 4, 5, 6, 7, 8]).slice(0, spec[0] + R.int(0, 1));
+    const spots = R.shuffle(Array.from({ length: across ** 2 }, (_, k) => k)).slice(
+      0,
+      spec[0] + R.int(0, 1),
+    );
     spots.forEach((s, j) => {
       const big = j === 0 && left.large >= 4;
-      const x = (s % 3) * 3;
-      const z = Math.floor(s / 3) * 3;
+      const x = (s % across) * 3;
+      const z = Math.floor(s / across) * 3;
       let y = 0;
       if (big) {
         const storeys = left.large >= 8 && size === "large" ? 2 : 1;
@@ -412,11 +486,10 @@ export function city(seed, stock, size = "medium") {
         b.pyramid(roof, [c(j + 1), c(j + 2)], x, y + h, z);
       }
     });
-    if (Object.values(left).some((v) => v < 0)) continue;
-    if (!fits(b.pieces, stock) || anyClash(b.pieces) || !sound(b.pieces)) continue;
-    return b.pieces;
-  }
-  return null;
+    if (Object.values(left).some((v) => v < 0)) return null;
+    const pieces = glaze(R, b.pieces, stock, cols);
+    return holds(pieces, stock, limit, most) ? pieces : null;
+  });
 }
 
 // ---------- flat mosaics ----------
@@ -436,9 +509,9 @@ const rotY = (p, turns, order) => {
   };
 };
 
-export function mosaic(seed, stock, size = "medium") {
+export function mosaic(seed, stock, size = "medium", limit = Infinity) {
   const R = rng(seed);
-  const target = { small: 14, medium: 32, large: 64 }[size];
+  const target = limit < Infinity ? limit : { small: 14, medium: 32, large: 64 }[size];
   let best = null;
   for (let tries = 0; tries < 6; tries++) {
     const left = { ...stock };
@@ -458,12 +531,12 @@ export function mosaic(seed, stock, size = "medium") {
       left[t]--;
     }
     let ring = 1;
-    for (let guard = 0; guard < 60 && b.pieces.length < target; guard++) {
+    for (let guard = 0; guard < Math.max(60, target * 2) && b.pieces.length < target; guard++) {
       const hosts = b.pieces.filter((p) => isPanel(p.t));
       const host = R.pick(hosts.slice(-order * 3));
       const w = world(host);
       const t = R.pick(["square", "square", "tri", "tall", "right", "large", "ring"]);
-      if ((left[t] ?? 0) < order) continue;
+      if ((left[t] ?? 0) < order || b.pieces.length + order > limit) continue;
       const ei = t === "right" ? R.pick([0, 1, 2]) : 0;
       const first = new Builder().join(
         t,
@@ -481,7 +554,7 @@ export function mosaic(seed, stock, size = "medium") {
       left[t] -= order;
       ring++;
     }
-    if (!fits(b.pieces, stock) || components(b.pieces).length !== 1) continue;
+    if (!fits(b.pieces, stock, limit) || components(b.pieces).length !== 1) continue;
     if (!best || b.pieces.length > best.length) best = b.pieces;
   }
   return best;

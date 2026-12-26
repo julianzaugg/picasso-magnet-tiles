@@ -1,5 +1,5 @@
 import { assert, assertAlmostEquals, assertEquals } from "@std/assert";
-import { parts, PIECES } from "../src/pieces.js";
+import { comesInHalves, parts, PIECES, STYLES } from "../src/pieces.js";
 import { geo, SEAT, SOCKETS } from "../src/view.js";
 
 /** Furthest a mesh reaches out of a port, measured along the port's direction. */
@@ -17,10 +17,10 @@ const tubes = Object.entries(PIECES).filter(([, d]) => d.kind === "tube");
 
 Deno.test("plastic stops at the collar, and only the pegs reach into the tile", () => {
   for (const [t, { ports }] of tubes) {
-    for (const gutter of t === "long" || t === "short" ? [false, true] : [false]) {
+    for (const half of comesInHalves(t) ? [false, true] : [false]) {
       for (const port of ports) {
-        assertAlmostEquals(reach(geo(t, gutter).glass, port), -SEAT, 0.001, `${t} plastic`);
-        const tip = reach(geo(t, gutter).frame, port);
+        assertAlmostEquals(reach(geo(t, half).glass, port), -SEAT, 0.001, `${t} plastic`);
+        const tip = reach(geo(t, half).frame, port);
         assert(tip > -SEAT && tip < 0.001, `${t} pegs reach ${tip}`);
       }
     }
@@ -36,9 +36,9 @@ Deno.test("pipes are counted in halves", () => {
   assertEquals(parts({ t: "slope", q: X }), 1);
 });
 
-Deno.test("slopes are half pipes", () => {
+Deno.test("a single slope is half a pipe", () => {
   // Halfway along, the wall runs from the bottom up to the centre line and no higher.
-  const a = geo("slope").glass.attributes.position;
+  const a = geo("slope", true).glass.attributes.position;
   let top = -Infinity;
   for (let i = 0; i < a.count; i++) if (Math.abs(a.getX(i)) < 0.05) top = Math.max(top, a.getY(i));
   assert(top < 0.06, `wall reaches ${top}`);
@@ -80,6 +80,33 @@ Deno.test("every pipe peg lands inside a ring tile socket", () => {
         pegs++;
       }
       assert(pegs > 0 || t === "funnel", `${t} has no pegs`);
+    }
+  }
+});
+
+Deno.test("a half pipe is drawn as half a pipe", () => {
+  const size = (g) => {
+    g.computeBoundingBox();
+    const { min, max } = g.boundingBox;
+    return max.clone().sub(min);
+  };
+  // Straight pipes lose their top; bends lose one side of the plane they bend in.
+  for (const [t, axis] of [["long", "y"], ["short", "y"], ["elbow", "z"], ["uturn", "z"]]) {
+    const whole = size(geo(t, false).glass)[axis];
+    assertAlmostEquals(size(geo(t, true).glass)[axis], whole / 2, 0.001, t);
+  }
+});
+
+Deno.test("every window and door pattern fits inside a clear tile", () => {
+  for (const t of ["window", "door"]) {
+    for (let style = 0; style < STYLES; style++) {
+      for (const g of Object.values(geo(t, style))) {
+        g.computeBoundingBox();
+        const { min, max } = g.boundingBox;
+        const wide = t === "door" ? [-0.02, 0.41] : [-0.41, 0.41];
+        assert(min.x >= wide[0] && max.x <= wide[1], `${t} ${style}: ${min.x} to ${max.x}`);
+        assert(min.y >= -0.41 && max.y <= 0.41, `${t} ${style}: ${min.y} to ${max.y}`);
+      }
     }
   }
 });

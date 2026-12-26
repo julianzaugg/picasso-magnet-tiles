@@ -1,6 +1,6 @@
 # Magnet tile workshop
 
-A 3D app for designing builds with two PicassoTiles boxes: the 100-piece Magnetic Tiles (PT100) and the 100-piece Marble Run (PTG100).
+A 3D app for designing builds with three PicassoTiles boxes: the 100-piece Magnetic Tiles (PT100), the 100-piece Marble Run (PTG100) and the 30-piece Windows and Doors (PT30).
 It runs entirely in your browser and sends nothing anywhere.
 
 ## Use it
@@ -11,9 +11,15 @@ To run it without the internet, download `magnet-tiles.html` and double-click it
 - **Ideas**: open a ready-made design, or press "Surprise me" to invent a marble run, castle, city or flat pattern from the pieces you own.
 - **Build**: drag a part onto the mat, or click a part and then click where each one should go. Press R to turn it and F to use a different edge.
   Drag a piece to move it, or click it to turn, recolour or remove it.
+  Pipes and slopes go down as one half or as a full tube of two.
+  To close a half, drop another one on its middle, or select it and press H.
+  Windows and doors clip into clear frame tiles, and F changes their pattern.
 - **Saved**: keep builds in this browser, export them, or import a design file.
 - **Build it step by step**: follow a design a few pieces at a time.
-- **Drop a marble**: watch it roll through the tubes.
+- **Drop a marble**: it goes in at the highest opening, or press "Choose where" and tap an arrow.
+  Marbles are solid: they bump into parts and each other, and a fast one can jump out of an open half pipe.
+- **My boxes**: say which boxes you own, change the counts, or switch on endless pieces.
+  With endless pieces, "Surprise me" asks for the most pieces to use instead of a size.
 
 Clicks and marble sounds are on by default; "Sound on" at the top, or the M key, mutes them.
 
@@ -29,15 +35,18 @@ Saved builds live in one browser's storage, so export a design file for anything
 
 ## Piece counts
 
-The counts come from the manufacturer's page (PT100) and retailers' "in the box" lists (PTG100).
-If your boxes differ, change the numbers under Build, "My boxes".
+The counts come from the manufacturer's page (PT100) and retailers' "in the box" lists (PTG100 and PT30).
+If your boxes differ, change the numbers under "My boxes", on the Ideas or Build tab.
 
 ## Limits
 
 The balance check compares the centre of mass with the footprint.
 It does not model magnet strength, so tall or long builds may need a helping hand.
-Pipes come as halves: columns, bends and U-turns use two each, while a pipe lying flat is a single open half.
+Each half pipe counts as one piece and a full tube as two.
+The ready-made designs use full tubes for columns, bends and U-turns, and open halves for slopes and pipes lying flat.
 The halves only sit together, so a full pipe needs a ring tile at both ends to hold it.
+Marbles are simulated in the browser with friction tuned by eye, so treat a run that only just works as a maybe.
+"Surprise me" only offers marble runs where a marble reaches the end in the simulation.
 Tube sizes are inferred from the instruction booklet: a slope spans two tiles and drops one.
 
 ## Develop
@@ -61,7 +70,7 @@ Pushing to `main` updates the web link.
 | `src/geometry.js` | Snapping, clashes, balance and build order |
 | `src/generate.js` | Random designs |
 | `src/designs.js`, `src/marble-designs.js` | Gallery designs |
-| `src/marble.js` | Marble path |
+| `src/physics.js` | Solid marbles and where they can go in |
 | `src/view.js` | 3D rendering |
 | `src/sound.js` | Sound effects |
 | `src/sheet.js`, `src/file.js` | PDF and design files |

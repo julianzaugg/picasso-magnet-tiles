@@ -5,7 +5,7 @@
     <title>Magnet tile workshop</title>
     <meta
       name="claude:search"
-      content="A 3D workshop for magnetic building tiles and marble runs. Pick a ready-made design, have a random one invented, or snap tiles, tubes and funnels together yourself, then follow it step by step and roll marbles through it. Counts the pieces in two 100-piece boxes. Bright translucent tiles on a play mat, like a virtual magnet tile or marble run builder."
+      content="A 3D workshop for magnetic building tiles and marble runs. Pick a ready-made design, have a random one invented, or snap tiles, tubes, funnels, windows and doors together yourself, then follow it step by step and roll marbles through it. Counts the pieces in three boxes, or gives you endless ones. Bright translucent tiles on a play mat, like a virtual magnet tile or marble run builder."
     >
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>
@@ -28,13 +28,31 @@
         <section id="ideas" role="tabpanel" aria-labelledby="tab-ideas">
           <form id="invent">
             <h2>Invent something new</h2>
+            <div class="row using">
+              <span id="using" class="hint"></span>
+              <button type="button" class="link boxes-open">My boxes</button>
+            </div>
             <fieldset>
               <legend>What kind?</legend>
               <div class="seg" id="themes"></div>
             </fieldset>
-            <fieldset>
+            <fieldset id="size-set">
               <legend>How big?</legend>
               <div class="seg" id="sizes"></div>
+            </fieldset>
+            <fieldset id="limit-set" hidden>
+              <legend>Use up to this many pieces</legend>
+              <div class="row">
+                <input
+                  type="range"
+                  id="limit-range"
+                  min="20"
+                  max="400"
+                  step="10"
+                  aria-label="Most pieces to use"
+                >
+                <input type="number" id="limit" min="20" max="400" aria-label="Most pieces to use">
+              </div>
             </fieldset>
             <button class="go" id="surprise">Surprise me</button>
           </form>
@@ -44,9 +62,13 @@
         <section id="build" role="tabpanel" aria-labelledby="tab-build" hidden>
           <div class="row">
             <h2>Pieces left</h2>
-            <button id="boxes-open" class="link">My boxes</button>
+            <button class="link boxes-open">My boxes</button>
           </div>
           <p id="help" class="hint"></p>
+          <div class="row pipes">
+            <strong id="pipes-label">Pipes go down as</strong>
+            <div class="seg" id="pipes" role="group" aria-labelledby="pipes-label"></div>
+          </div>
           <div id="palette"></div>
           <h2>Colour</h2>
           <div id="swatches"></div>
@@ -63,14 +85,17 @@
           <div id="saves"></div>
           <h2>Export this build</h2>
           <div class="seg">
-            <button id="export-pdf">PDF</button><button id="export-picture">Picture</button><button id="export-file">Design file</button>
+            <button id="export-pdf">PDF</button>
+            <button id="export-picture">Picture</button>
+            <button id="export-file">Design file</button>
           </div>
           <p class="hint">
-            The PDF has a picture, the pieces you need and every step, ready to print. The design file can be opened again here or on another computer.
+            The PDF has a picture, the pieces you need and every step, ready to print. The design
+            file can be opened again here or on another computer.
           </p>
           <h2>Import</h2>
           <button id="import-open">Open a design file</button>
-          <input type="file" id="import-file" accept=".json,application/json" hidden>
+          <input type="file" id="import-file" accept=".json, application/json" hidden>
         </section>
       </aside>
       <div id="stage">
@@ -89,13 +114,19 @@
         <div id="toast" role="status" aria-live="polite"></div>
         <div id="placer" hidden>
           <button id="turn">Turn <kbd>R</kbd></button>
-          <button id="flip">Other edge <kbd>F</kbd></button>
+          <button id="halve"><span id="halve-name"></span> <kbd>H</kbd></button>
+          <button id="flip"><span id="flip-name"></span> <kbd>F</kbd></button>
           <button id="remove">Remove <kbd>Del</kbd></button>
           <button id="place" class="go">Place</button>
         </div>
         <div id="bottom">
-          <button id="marble">Drop a marble</button>
-          <button id="steps-open" class="go">Build it step by step</button>
+          <div class="marbles">
+            <button id="marble">Drop a marble</button>
+            <button id="choose">Choose where</button>
+          </div>
+          <button id="steps-open" class="go">
+            <span class="wide">Build it </span>step by step
+          </button>
         </div>
         <div id="steps" hidden>
           <div class="row">
@@ -117,10 +148,14 @@
     <dialog id="boxes">
       <form method="dialog">
         <h2>What is in my boxes</h2>
-        <p class="hint">
+        <p class="hint" id="counts-hint">
           Designs only use what you have. Lost a piece, or found the wrong count? Change the
           numbers.
         </p>
+        <label class="switch">
+          <input type="checkbox" id="endless">
+          <span>Endless pieces<small>Build with as many of everything as you like.</small></span>
+        </label>
         <div id="box-toggles"></div>
         <div id="counts"></div>
         <div class="row">

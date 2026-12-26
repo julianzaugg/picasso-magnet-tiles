@@ -148,6 +148,23 @@ aside section {
 .row input {
   flex: 1;
 }
+.using {
+  margin: -10px 0 -8px;
+}
+.pipes strong {
+  font-size: 14.5px;
+}
+.pipes .seg {
+  flex-wrap: nowrap;
+}
+.pipes .seg button {
+  min-height: 38px;
+  padding: 0 11px;
+  font-size: 14.5px;
+}
+#limit {
+  flex: 0 0 84px;
+}
 .hint {
   margin: 0;
   color: var(--soft);
@@ -383,8 +400,19 @@ canvas {
   background: none;
   padding: 0 12px;
 }
+.marbles {
+  display: flex;
+  gap: 6px;
+}
 #marble {
   background: #d4218a;
+  color: #fff;
+}
+#choose {
+  background: var(--glass);
+}
+#choose[aria-pressed="true"] {
+  background: var(--blue);
   color: #fff;
 }
 #placer {
@@ -483,9 +511,30 @@ dialog form {
   display: grid;
   gap: 14px;
 }
+dialog .row .go {
+  margin-left: auto;
+}
 #ask p {
   margin: 0;
   font-size: 17px;
+}
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 16px;
+}
+.switch input {
+  width: 22px;
+  min-height: 22px;
+  accent-color: var(--blue);
+}
+.switch small {
+  display: block;
+  color: var(--soft);
+  font-size: 13.5px;
+  font-weight: 500;
 }
 #box-toggles {
   display: grid;
@@ -593,6 +642,26 @@ dialog form {
     left: 10px;
     right: 10px;
     bottom: 10px;
+    gap: 6px;
+  }
+  #bottom button {
+    padding: 0 9px;
+    font-size: 14.5px;
+  }
+  .wide {
+    display: none;
+  }
+  #steps-open::first-letter {
+    text-transform: uppercase;
+  }
+  #placer {
+    bottom: 64px;
+    gap: 4px;
+    padding: 4px;
+  }
+  #placer button {
+    padding: 0 10px;
+    font-size: 15px;
   }
   #counts {
     grid-template-columns: minmax(0, 1fr);

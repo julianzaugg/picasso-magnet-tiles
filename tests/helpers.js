@@ -1,8 +1,8 @@
 import { assert, assertEquals } from "@std/assert";
 import { boxTotals, shortfall } from "../src/pieces.js";
-import { buildOrder, check, clashes } from "../src/geometry.js";
+import { buildOrder, check, clashes, isTube } from "../src/geometry.js";
 import { THEMES } from "../src/generate.js";
-import { bestRun } from "../src/marble.js";
+import { runs } from "../src/physics.js";
 
 const stock = boxTotals();
 
@@ -34,9 +34,8 @@ export function generatorTests(theme, bx, sizes = ["small", "medium", "large"]) 
         verify(pieces, `${theme} ${size} ${seed}`, s);
         ns.push(pieces.length);
         if (theme === "marble") {
-          const r = bestRun(pieces);
-          assertEquals(r.end, "floor", `seed ${seed}`);
-          assert(r.tubes >= 3, `only ${r.tubes} tubes`);
+          assert(runs(pieces), `seed ${seed}: the marble never gets to the bottom`);
+          assert(pieces.filter((p) => isTube(p.t)).length >= 3);
         }
       }
       console.log(

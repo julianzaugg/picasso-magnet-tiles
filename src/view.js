@@ -3,8 +3,9 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { COLOURS, PIECES, standsUp } from "./pieces.js";
-import { BOWL, chuteLine, tubePath, world } from "./geometry.js";
+import { COLOURS, comesInHalves, isFull, LEAF, OPENING, PIECES, STYLES } from "./pieces.js";
+import { BOWL, chuteLine, openWay, placement, tubePath, world } from "./geometry.js";
+import { MARBLE_R, Marbles } from "./physics.js";
 
 const { devicePixelRatio, document, getComputedStyle, ResizeObserver } = globalThis;
 
@@ -52,7 +53,7 @@ function slab(outer, holes, depth, bevel = 0) {
 const circle = (r, x = 0, y = 0) => new THREE.Path().absarc(x, y, r, 0, Math.PI * 2, true);
 
 function panelGeometry(t) {
-  const { poly, hole } = PIECES[t];
+  const { poly, hole, opening } = PIECES[t];
   const rim = 0.085;
   const inner = inset(poly, rim);
   const frame = [slab(inset(poly, 0.018), [new THREE.Path(vec2(inner))], THICK, 0.008)];
@@ -82,6 +83,15 @@ function panelGeometry(t) {
         frame.push(rivet.rotateX(Math.PI / 2).translate(x, y, 0));
       }
     }
+  } else if (opening) {
+    // Little clips in the corners hold a window or door.
+    for (const x of [-0.455, 0, 0.455]) {
+      for (const y of [-0.455, 0, 0.455]) {
+        if (!x && !y) continue;
+        const stud = new THREE.CylinderGeometry(0.02, 0.02, THICK + 0.006, 16);
+        frame.push(stud.rotateX(Math.PI / 2).translate(x, y, 0));
+      }
+    }
   } else if (t === "large") {
     for (const w of [[1.8, 0.03], [0.03, 1.8]]) {
       frame.push(new THREE.BoxGeometry(w[0], w[1], 0.045));
@@ -107,7 +117,124 @@ function panelGeometry(t) {
       magnets.push(g);
     }
   });
+  // A clear tile is only a see-through rim: nothing fills the middle.
+  if (opening) return { clear: merge(frame), dark: merge(magnets) };
   return { frame: merge(frame), glass, dark: merge(magnets) };
+}
+
+// ----- windows and doors -----
+
+const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+const hole = (points) => new THREE.Path(vec2(points));
+/** The curved pane at the top of an arched window. */
+function archHole(width, y0, y1) {
+  const p = new THREE.Path().absellipse(0, y0, width, y1 - y0, 0, Math.PI, false);
+  p.closePath();
+  return p;
+}
+/** One pane of a round window: a quarter circle set back from the cross bars. */
+function quarterHole(k, r, gap) {
+  const a = (k * Math.PI) / 2;
+  const turn = Math.asin(gap / r);
+  const p = new THREE.Path();
+  const corner = Math.SQRT2 * gap;
+  p.moveTo(corner * Math.cos(a + Math.PI / 4), corner * Math.sin(a + Math.PI / 4));
+  p.lineTo(r * Math.cos(a + turn), r * Math.sin(a + turn)); // an arc does not join itself on
+  p.absarc(0, 0, r, a + turn, a + Math.PI / 2 - turn, false);
+  p.closePath();
+  return p;
+}
+const bar = (x0, y0, x1, y1, width, depth) => {
+  const g = new THREE.BoxGeometry(Math.hypot(x1 - x0, y1 - y0) + width, width, depth);
+  return g.rotateZ(Math.atan2(y1 - y0, x1 - x0)).translate((x0 + x1) / 2, (y0 + y1) / 2, 0);
+};
+
+function windowGeometry(style) {
+  const o = OPENING - 0.012; // room for the rounded edge
+  const e = o - 0.075;
+  const g = 0.022;
+  const holes = [
+    // Four panes, an arch over three panes, a quilted sheet, bars, a round window, two panes.
+    () =>
+      [[-e, -e, -g, -g], [g, -e, e, -g], [-e, g, -g, e], [g, g, e, e]].map((r) => hole(rect(...r))),
+    () => [
+      ...[-1, 0, 1].map((i) => hole(rect(i * 0.215 - 0.088, 0.02 - e, i * 0.215 + 0.088, -0.02))),
+      archHole(e - 0.02, 0.03, e - 0.02),
+    ],
+    () => [],
+    () => [-2, -1, 0, 1, 2].map((i) => hole(rect(-e, i * 0.134 - 0.043, e, i * 0.134 + 0.043))),
+    () => [0, 1, 2, 3].map((k) => quarterHole(k, e - 0.01, g)),
+    () => [hole(rect(-e, -e, -g, e)), hole(rect(g, -e, e, e))],
+  ][style]();
+  const outer = rect(-o, -o, o, o);
+  const frame = [slab(outer, [hole(rect(-e, -e, e, e))], 0.06, 0.006)];
+  const glass = slab(rect(-e, -e, e, e), [], 0.012);
+  if (style === 2) {
+    for (let i = -3; i <= 3; i++) {
+      // Both diagonals through the points of a grid, cut off at the frame.
+      const s = i * 0.168;
+      const [x0, x1] = [Math.max(-e, s - e), Math.min(e, s + e)];
+      frame.push(
+        bar(x0, s - x0, x1, s - x1, 0.012, 0.03),
+        bar(x0, x0 - s, x1, x1 - s, 0.012, 0.03),
+      );
+    }
+    return { frame: merge(frame), glass };
+  }
+  frame.push(slab(rect(-e - 0.002, -e - 0.002, e + 0.002, e + 0.002), holes, 0.04));
+  return { frame: merge(frame) };
+}
+
+function doorGeometry(style) {
+  const [x0, x1, y0, y1] = [0.012, LEAF - 0.006, -OPENING + 0.01, OPENING - 0.01];
+  const inner = [x0 + 0.045, y0 + 0.045, x1 - 0.045, y1 - 0.045];
+  const [a, b, c, d] = inner;
+  const mid = (a + c) / 2;
+  const w = 0.016;
+  const depth = 0.036;
+  const line = (p, q, r, s) => bar(p, q, r, s, w, depth);
+  const half = (c - a) / 2;
+  const arch = (y) => {
+    const curve = new THREE.EllipseCurve(mid, y, half, half, 0, Math.PI);
+    const pts = curve.getPoints(16);
+    return pts.slice(1).map((p, i) => line(pts[i].x, pts[i].y, p.x, p.y));
+  };
+  const patterns = [
+    // Panels under an arch, a long diamond, a church window, a lattice, planks, plain panels.
+    () => [
+      ...arch(d - half),
+      line(a, d - half, c, d - half),
+      line(mid, d - half, mid, d),
+      line(a, 0, c, 0),
+      line(mid, b, mid, 0),
+    ],
+    () => [line(mid, d, c, 0), line(c, 0, mid, b), line(mid, b, a, 0), line(a, 0, mid, d)],
+    () => [
+      ...arch(d - half),
+      ...[1, 2, 3].map((i) => line(a, b + i * 0.13, c, b + i * 0.13)),
+      line(a + half * 0.66, b, a + half * 0.66, d - half),
+      line(c - half * 0.66, b, c - half * 0.66, d - half),
+    ],
+    () => {
+      const step = (d - b) / 3;
+      return [0, 1, 2].flatMap((i) => [
+        line(a, b + i * step, c, b + (i + 1) * step),
+        line(a, b + (i + 1) * step, c, b + i * step),
+      ]);
+    },
+    () => [1, 2, 3].map((i) => line(a + (i * (c - a)) / 4, b, a + (i * (c - a)) / 4, d)),
+    () => [line(a, -0.12, c, -0.12), line(a, 0.12, c, 0.12), line(mid, -0.12, mid, 0.12)],
+  ];
+  const frame = [
+    slab(rect(x0, y0, x1, y1), [hole(rect(a, b, c, d))], 0.04, 0.004),
+    ...patterns[style](),
+    new THREE.BoxGeometry(0.022, 0.1, 0.075).translate(x1 - 0.022, -0.02, 0), // handle
+  ];
+  // Hinge pins that click into the clear tile.
+  for (const y of [y0 + 0.1, y1 - 0.1]) {
+    frame.push(new THREE.CylinderGeometry(0.014, 0.014, 0.07, 12).translate(0.004, y, 0));
+  }
+  return { frame: merge(frame), glass: slab(rect(a, b, c, d), [], 0.014) };
 }
 const merge = (list) =>
   mergeGeometries(list.map((g) => {
@@ -218,8 +345,11 @@ function beside(path, distance) {
   });
 }
 
-/** Collar and pegs on the end of a pipe: a flat plate that lies against a ring tile. */
-function collar(port, whole) {
+/**
+ * Collar and pegs on the end of a pipe: a flat plate that lies against a ring tile.
+ * `turns` says where round the pipe each half of it starts.
+ */
+function collar(port, turns) {
   const d = new THREE.Vector3(...port.d);
   const side = new THREE.Vector3(0, 0, 1);
   const up = side.clone().cross(d);
@@ -228,7 +358,7 @@ function collar(port, whole) {
     new THREE.Vector3(...port.p).addScaledVector(d, -depth)
       .addScaledVector(side, r * Math.cos(a)).addScaledVector(up, r * Math.sin(a));
   const out = [];
-  for (const turn of whole ? [Math.PI, 0] : [Math.PI]) {
+  for (const turn of turns) {
     // Plate: a flat half ring around the mouth.
     const gap = 0.015;
     const plate = new THREE.Shape();
@@ -258,21 +388,26 @@ function collar(port, whole) {
   return out;
 }
 
-/** `gutter` draws a straight pipe as the single open half it is when lying flat. */
-function tubeGeometry(t, gutter) {
+/** `half` draws one moulded half on its own, rather than the pair that makes a tube. */
+function tubeGeometry(t, half) {
   const Z = new THREE.Vector3(0, 0, 1);
   const { ports } = PIECES[t];
-  const whole = t !== "slope" && t !== "funnel" && !gutter;
+  const whole = comesInHalves(t) && !half;
+  // Straight pipes and slopes split into top and bottom. Bends split along the plane they bend in.
+  const bend = t === "elbow" || t === "uturn";
+  const from = bend ? Math.PI / 2 : Math.PI;
+  const turns = whole ? [from, from + Math.PI] : [from];
   const frame = [];
   let glass;
-  const bead = (points, r) => sweep(points, r, 0, Math.PI * 2, new THREE.Vector3(0.01, 1, 0), 10);
-  frame.push(...collar(ports[0], whole));
+  const bead = (points, r) =>
+    sweep(points, r, 0, Math.PI * 2, bend ? Z : new THREE.Vector3(0.01, 1, 0), 10);
+  frame.push(...collar(ports[0], turns));
   if (t === "funnel") {
     // The tray's hole has a plain round lip that sits in the ring tile below.
     const lip = new THREE.TorusGeometry(TUBE_R, 0.02, 12, 56);
     lip.rotateX(Math.PI / 2);
     frame.push(lip.translate(0, SEAT, 0));
-  } else frame.push(...collar(ports[1], whole));
+  } else frame.push(...collar(ports[1], turns));
   if (t === "funnel") {
     // One moulded piece: bowl and chute are each trimmed exactly where they enter the other,
     // so the wall opens into the chute and a single rim follows both.
@@ -313,22 +448,48 @@ function tubeGeometry(t, gutter) {
       frame.push(joint.translate(corner.x, corner.y, corner.z));
     }
   } else {
-    // Halves are split along the plane the pipe bends in. Their edges show as fine lines.
+    // The edges of the halves show as fine lines.
     const path = seat(t, tubePath(t));
     glass = [
-      sweep(path, TUBE_R, Math.PI, Math.PI * (whole ? 3 : 2), Z, whole ? 48 : 28, squareEnds(t)),
+      sweep(
+        path,
+        TUBE_R,
+        from,
+        from + Math.PI * (whole ? 2 : 1),
+        Z,
+        whole ? 48 : 28,
+        squareEnds(t),
+      ),
     ];
+    const ends = squareEnds(t);
     for (const side of [1, -1]) {
-      frame.push(bead(path.map((p) => p.clone().addScaledVector(Z, side * TUBE_R)), 0.009));
+      const edge = path.map((p, i) => {
+        if (!bend) return p.clone().addScaledVector(Z, side * TUBE_R);
+        const along = i === 0
+          ? ends.first
+          : i === path.length - 1
+          ? ends.last
+          : path[i + 1].clone().sub(path[i - 1]).normalize();
+        return p.clone().addScaledVector(Z.clone().cross(along), side * TUBE_R);
+      });
+      frame.push(bead(edge, 0.009));
     }
   }
   return { frame: merge(frame), glass: merge(glass) };
 }
 
 const geos = {};
-export const geo = (
-  t,
-) => (geos[t] ??= PIECES[t].kind === "panel" ? panelGeometry(t) : tubeGeometry(t));
+/** Shapes for a piece type, by material. `variant` is a half pipe (true) or a pattern number. */
+export function geo(t, variant = 0) {
+  const { kind } = PIECES[t];
+  return geos[`${t}/${variant}`] ??= kind === "panel"
+    ? panelGeometry(t)
+    : t === "window"
+    ? windowGeometry(variant % STYLES)
+    : t === "door"
+    ? doorGeometry(variant % STYLES)
+    : tubeGeometry(t, variant === true);
+}
 
 // ---------- materials ----------
 
@@ -341,17 +502,20 @@ function material(role, colour, look) {
   );
   if (look === "pale") base.lerp(new THREE.Color("#ffffff"), 0.5);
   const ghost = look === "ghost";
+  const seeThrough = role === "glass" || role === "clear";
   const m = new THREE.MeshStandardMaterial({
     color: base,
     roughness: role === "dark" ? 0.5 : 0.16,
     metalness: 0,
-    transparent: role === "glass" || ghost,
-    opacity: ghost
+    transparent: seeThrough || ghost,
+    opacity: role === "clear"
+      ? (ghost ? 0.4 : look === "pale" ? 0.35 : 0.55)
+      : ghost
       ? (role === "glass" ? 0.32 : 0.6)
       : role === "glass"
       ? (look === "pale" ? 0.4 : 0.52)
       : 1,
-    depthWrite: role !== "glass" && !ghost,
+    depthWrite: !seeThrough && !ghost,
     side: role === "glass" ? THREE.DoubleSide : THREE.FrontSide,
     envMapIntensity: role === "glass" ? 0.9 : 0.6,
   });
@@ -368,33 +532,56 @@ function material(role, colour, look) {
   return m;
 }
 
+const openingShape = new THREE.BoxGeometry(2 * OPENING, 2 * OPENING, 0.02);
 export function pieceMesh(piece, look = "solid") {
   const g = new THREE.Group();
-  // A straight pipe lying flat is one half with its open side up.
-  const gutter = (piece.t === "long" || piece.t === "short") && !standsUp(piece);
-  const parts = geo(piece.t, gutter);
-  const q = new THREE.Quaternion().fromArray(piece.q).normalize();
-  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q.clone().invert());
-  for (const role of ["frame", "dark", "glass"]) {
-    if (!parts[role]) continue;
-    const m = new THREE.Mesh(parts[role], material(role, piece.c, look));
+  const half = comesInHalves(piece.t) && !isFull(piece);
+  const shapes = geo(piece.t, half || (piece.style ?? 0));
+  const { pos, quat } = placement(piece);
+  // Halves are modelled open along +Y (straight) or +Z (bends): turn them to face the right way.
+  const open = half && openWay(piece).applyQuaternion(quat.clone().invert());
+  for (const role of ["frame", "clear", "dark", "glass"]) {
+    if (!shapes[role]) continue;
+    const m = new THREE.Mesh(shapes[role], material(role, piece.c, look));
     m.userData.role = role;
-    if (gutter) m.rotation.x = Math.atan2(up.z, up.y);
+    if (open && (piece.t === "long" || piece.t === "short")) {
+      m.rotation.x = Math.atan2(open.z, open.y);
+    } else if (open && open.z < -0.5) m.scale.z = -1;
     m.castShadow = look !== "ghost";
     m.receiveShadow = role === "frame";
-    m.renderOrder = role === "glass" ? 2 : 1;
+    m.renderOrder = role === "glass" || role === "clear" ? 2 : 1;
     g.add(m);
   }
-  g.position.fromArray(piece.p);
-  g.quaternion.copy(q);
+  if (PIECES[piece.t].opening) {
+    // Never drawn: something to point at in the empty middle of a clear tile.
+    const target = new THREE.Mesh(openingShape);
+    target.visible = false;
+    target.userData.opening = true;
+    g.add(target);
+  }
+  g.position.copy(pos);
+  g.quaternion.copy(quat);
   g.userData.piece = piece;
   return g;
 }
 
 const setLook = (g, look) =>
-  g.children.forEach((m) => (m.material = material(m.userData.role, g.userData.piece.c, look)));
+  g.children.filter((m) => m.userData.role).forEach((
+    m,
+  ) => (m.material = material(m.userData.role, g.userData.piece.c, look)));
 
 // ---------- the stage ----------
+
+const PACE = 1.25; // marbles run a touch faster than the clock, which looks right at this size
+const calm = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)") ?? { matches: false };
+const marbleShape = new THREE.SphereGeometry(MARBLE_R, 28, 20);
+const marbleMaterial = (colour) =>
+  new THREE.MeshStandardMaterial({
+    color: COLOURS[colour],
+    roughness: 0.08,
+    emissive: COLOURS[colour],
+    emissiveIntensity: 0.45,
+  });
 
 export class Stage {
   constructor(canvas) {
@@ -437,10 +624,11 @@ export class Stage {
     this.build = new THREE.Group();
     this.ghost = new THREE.Group();
     this.marbles = new THREE.Group();
-    s.add(this.build, this.ghost, this.marbles);
+    this.markers = new THREE.Group();
+    s.add(this.build, this.ghost, this.marbles, this.markers);
     this.meshes = new Map();
     this.ray = new THREE.Raycaster();
-    this.balls = [];
+    this.sim = null;
     this.dirty = true;
     this.clear = { top: 0, bottom: 0 };
     this.theme();
@@ -448,10 +636,11 @@ export class Stage {
     this.resize();
     let t0 = performance.now();
     r.setAnimationLoop((t) => {
-      const dt = Math.min((t - t0) / 1000, 0.05);
+      const dt = Math.min((t - t0) / 1000, 0.1);
       t0 = t;
       this.controls.update();
-      if (this.balls.length) this.roll(dt);
+      if (this.sim?.moving) this.roll(dt);
+      if (this.markers.children.length) this.bob(t);
       if (this.dirty) {
         this.dirty = false;
         r.render(s, this.camera);
@@ -549,14 +738,18 @@ export class Stage {
     this.dirty = true;
   }
 
-  /** What is under the pointer: {piece, point} or {point} on the mat. */
-  pick(x, y) {
+  /**
+   * What is under the pointer: {piece, point} or {point} on the mat. The empty middle of a clear
+   * tile only counts with `openings`; otherwise you point straight through it.
+   */
+  pick(x, y, openings = false) {
     const r = this.canvas.getBoundingClientRect();
     this.ray.setFromCamera(
       new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, 1 - ((y - r.top) / r.height) * 2),
       this.camera,
     );
-    const hit = this.ray.intersectObjects(this.build.children, true)[0];
+    const hit = this.ray.intersectObjects(this.build.children, true)
+      .find((h) => openings || !h.object.userData.opening);
     if (hit) return { piece: hit.object.parent.userData.piece, point: hit.point };
     const o = this.ray.ray;
     if (o.direction.y > -0.02) return null;
@@ -565,67 +758,102 @@ export class Stage {
   }
 
   // ----- marbles -----
-  drop(run, colour, onEnd) {
-    const m = new THREE.Mesh(
-      new THREE.SphereGeometry(0.165, 28, 20),
-      new THREE.MeshStandardMaterial({
-        color: COLOURS[colour],
-        roughness: 0.08,
-        emissive: COLOURS[colour],
-        emissiveIntensity: 0.45,
-      }),
-    );
+
+  /** Let a marble go. They stay where they stop, so later ones bump into them. */
+  drop(start, colour, onEnd) {
+    this.sim ??= new Marbles([...this.meshes.keys()]);
+    const m = new THREE.Mesh(marbleShape, marbleMaterial(colour));
     m.castShadow = true;
     this.marbles.add(m);
-    if (this.balls.length >= 5) this.marbles.remove(this.balls.shift().m);
-    const from = run.start.p.clone().addScaledVector(run.start.d, 0.9);
-    const lead = [];
-    for (let i = 0; i < 8; i++) {
-      lead.push({ p: from.clone().lerp(run.start.p, i / 8), v: 1 + i * 0.25 });
-    }
-    this.balls.push({ m, pts: [...lead, ...run.points], i: 0, s: 0, knock: 0.9, hold: 2.5, onEnd });
+    // There are five marbles in the box: a sixth is the first one, picked up again.
+    if (this.sim.balls.length >= 5) this.marbles.remove(this.sim.balls.shift().m);
+    this.sim.drop(start, { m, onEnd, knock: 0.9 });
+    m.position.copy(start.p);
     this.dirty = true;
   }
   roll(dt) {
     this.dirty = true;
-    for (const b of [...this.balls]) {
-      let move = dt * Math.min(0.6 + b.pts[b.i].v * 0.55, 4.2);
+    this.sim.advance(dt * PACE);
+    for (const b of this.sim.balls) {
+      b.m.position.copy(b.p);
+      const v = b.v.length();
+      if (b.on !== b.was) {
+        if (b.on && b.age > 0.1) this.onJoint?.(v);
+        b.was = b.on;
+      }
       // Knock every so often along the track, unevenly, as a real marble does.
-      if (b.i < b.pts.length - 1 && (b.knock -= move) < 0) {
+      if (b.roll && v > 0.3 && (b.knock -= v * dt) < 0) {
         b.knock = 0.22 + Math.random() * 0.3;
-        this.onTick?.(b.pts[b.i].v);
+        this.onTick?.(v);
       }
-      while (b.i < b.pts.length - 1) {
-        const seg = b.pts[b.i].p.distanceTo(b.pts[b.i + 1].p);
-        if (b.s + move < seg) {
-          b.s += move;
-          break;
-        }
-        move -= seg - b.s;
-        b.s = 0;
-        b.i++;
-        if (b.pts[b.i].joint) this.onJoint?.(b.pts[b.i].v);
-      }
-      const a = b.pts[b.i].p;
-      const n = b.pts[b.i + 1]?.p;
-      b.m.position.copy(a);
-      if (n) b.m.position.lerp(n, b.s / Math.max(a.distanceTo(n), 1e-6));
-      else {
-        if (b.onEnd) {
-          b.onEnd();
-          b.onEnd = null;
-        }
-        if ((b.hold -= dt) < 0) {
-          this.marbles.remove(b.m);
-          this.balls.splice(this.balls.indexOf(b), 1);
-        }
+      if (b.still && b.onEnd) {
+        b.onEnd(b);
+        b.onEnd = null;
       }
     }
   }
   clearMarbles() {
     this.marbles.clear();
-    this.balls = [];
+    this.sim = null;
     this.dirty = true;
+  }
+
+  /** Point at the places a marble can go in. Pass an empty list to hide them. */
+  showSpots(spots, chosen) {
+    this.markers.clear();
+    for (const spot of spots) {
+      const g = new THREE.Group();
+      const on = spot.id === chosen;
+      const mat = new THREE.MeshBasicMaterial({
+        color: on ? "#ffcc00" : "#ffffff",
+        depthTest: false,
+        transparent: true,
+        opacity: 0.96,
+      });
+      const edge = new THREE.MeshBasicMaterial({
+        color: "#1b1c33",
+        depthTest: false,
+        transparent: true,
+      });
+      // An arrow pointing into the opening, with a dark outline so it shows on any colour.
+      for (const [material, grow, order] of [[edge, 1, 10], [mat, 0, 11]]) {
+        const head = new THREE.ConeGeometry(0.17 + grow * 0.045, 0.26 + grow * 0.085, 24);
+        const tail = new THREE.CylinderGeometry(0.06 + grow * 0.025, 0.06 + grow * 0.025, 0.24, 16);
+        head.rotateX(Math.PI).translate(0, 0.17, 0);
+        tail.translate(0, 0.4 + grow * 0.02, 0);
+        const arrow = new THREE.Mesh(merge([head, tail]), material);
+        arrow.renderOrder = order;
+        g.add(arrow);
+      }
+      g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), spot.d);
+      g.position.copy(spot.at);
+      g.userData = { spot };
+      this.markers.add(g);
+    }
+    this.dirty = true;
+  }
+  bob(t) {
+    for (const g of this.markers.children) {
+      const { at, d } = g.userData.spot;
+      const lift = calm.matches ? 0.12 : 0.12 + 0.06 * Math.sin(t / 260);
+      g.position.copy(at).addScaledVector(d, lift);
+    }
+    if (!calm.matches) this.dirty = true;
+  }
+  /** The marker under or near a point on the screen. */
+  pickSpot(x, y, reach = 34) {
+    const r = this.canvas.getBoundingClientRect();
+    let best = null;
+    for (const { userData: { spot } } of this.markers.children) {
+      const p = spot.at.clone().addScaledVector(spot.d, 0.35).project(this.camera);
+      if (p.z > 1) continue;
+      const d = Math.hypot(
+        r.left + ((p.x + 1) / 2) * r.width - x,
+        r.top + ((1 - p.y) / 2) * r.height - y,
+      );
+      if (d < reach) [best, reach] = [spot, d];
+    }
+    return best;
   }
 
   /** Picture of a design, as a data URL. Borrows the main canvas for one frame. */
@@ -636,7 +864,7 @@ export class Stage {
     const { scene, renderer } = this;
     const group = new THREE.Group();
     pieces.forEach((p) => group.add(pieceMesh(p, look(p))));
-    const hidden = [this.build, this.ghost, this.marbles, this.grid, this.floor];
+    const hidden = [this.build, this.ghost, this.marbles, this.markers, this.grid, this.floor];
     const { background, fog } = scene;
     hidden.forEach((o) => (o.visible = false));
     Object.assign(scene, { background: null, fog: null });

@@ -15,12 +15,13 @@ import { decodeDesign, encodeDesign } from "../src/file.js";
 import { makeSteps } from "../src/steps.js";
 import { DESIGNS } from "../src/designs.js";
 import { verify } from "./helpers.js";
-import { bestRun } from "../src/marble.js";
+import { runs } from "../src/physics.js";
 import { v3 } from "../src/lattice.js";
 
-Deno.test("each box holds 100 pieces", () => {
+Deno.test("each box holds the number of pieces printed on it", () => {
   for (const b of Object.values(BOXES)) {
-    assertEquals(Object.values(b.contents).reduce((a, n) => a + n, 0) + (b.marbles ?? 0), 100);
+    const total = Object.values(b.contents).reduce((a, n) => a + n, 0) + (b.marbles ?? 0);
+    assertEquals(total, +b.name.match(/(\d+) pieces/)[1]);
   }
 });
 
@@ -37,7 +38,7 @@ for (const d of DESIGNS) {
   Deno.test(`design: ${d.name}`, () => {
     const pieces = d.make();
     verify(pieces, d.name);
-    if (d.theme === "Marble runs") assertEquals(bestRun(pieces).end, "floor");
+    if (d.theme === "Marble runs") assert(runs(pieces), "marble gets to the bottom");
   });
 }
 
@@ -93,11 +94,6 @@ Deno.test("a placed piece can be turned through every option and back", () => {
     }
   }
   assert(checked > 30, `only ${checked} checked`);
-});
-
-Deno.test("a marble run marks one joint per tube, for the sounds", () => {
-  const r = bestRun(DESIGNS.find((d) => d.id === "rapids").make());
-  assertEquals(r.points.filter((p) => p.joint).length, r.tubes);
 });
 
 Deno.test("a full pipe needs a ring tile at both ends, a gutter does not", () => {

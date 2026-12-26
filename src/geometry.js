@@ -1,6 +1,6 @@
 // Pure geometry: where pieces can snap, whether they clash, and whether a build holds together.
 import { Matrix4, Quaternion, Vector3 } from "three";
-import { parts, PIECES } from "./pieces.js";
+import { comesInHalves, isFull, OPENING, PIECES, STYLES } from "./pieces.js";
 
 const V = (a) => new Vector3(a[0], a[1], a[2] ?? 0);
 const UP = new Vector3(0, 1, 0);
@@ -8,9 +8,13 @@ const EPS = 1e-3;
 const r5 = (x) => Math.round(x * 1e5) / 1e5 + 0;
 
 export const isPanel = (t) => PIECES[t].kind === "panel";
+export const isTube = (t) => PIECES[t].kind === "tube";
+export const isInsert = (t) => PIECES[t].kind === "insert";
 
-export function makePiece(t, c, pos, quat) {
-  return { t, c, p: pos.toArray().map(r5), q: quat.toArray().map(r5) };
+export function makePiece(t, c, pos, quat, full) {
+  const piece = { t, c, p: pos.toArray().map(r5), q: quat.toArray().map(r5) };
+  if (full !== undefined && comesInHalves(t)) piece.full = full;
+  return piece;
 }
 
 /** Pose from an orthonormal basis (images of local x, y, z) and a position. */
@@ -19,16 +23,27 @@ export function pose(x, y, z, pos) {
   return { pos: pos.clone(), quat: q };
 }
 
+const DOOR_ANGLES = [0, 0.9, Math.PI / 2]; // closed, ajar, wide open
+/** Where a piece's own shape sits. Doors are stored by their tile, then hung on their hinge. */
+export function placement(piece) {
+  const quat = new Quaternion().fromArray(piece.q).normalize();
+  const pos = V(piece.p);
+  if (piece.t !== "door") return { pos, quat };
+  const swing = DOOR_ANGLES[piece.open ?? 0];
+  const hinge = new Vector3(piece.right ? OPENING : -OPENING, 0, 0).applyQuaternion(quat);
+  const turn = new Quaternion().setFromAxisAngle(UP, piece.right ? Math.PI + swing : -swing);
+  return { pos: pos.add(hinge), quat: quat.multiply(turn) };
+}
+
 const cache = new WeakMap();
 /** World-space description of a piece (memoised; pieces are treated as immutable). */
 export function world(piece) {
   let w = cache.get(piece);
   if (w) return w;
   const def = PIECES[piece.t];
-  const q = new Quaternion().fromArray(piece.q).normalize();
-  const pos = V(piece.p);
+  const { pos, quat: q } = placement(piece);
   const at = (a) => V(a).applyQuaternion(q).add(pos);
-  if (def.kind === "panel") {
+  if (def.poly) {
     const verts = def.poly.map(at);
     const normal = new Vector3(0, 0, 1).applyQuaternion(q);
     const centre = verts.reduce((s, v) => s.add(v), new Vector3()).divideScalar(verts.length);
@@ -50,6 +65,22 @@ export function world(piece) {
   }
   cache.set(piece, w);
   return w;
+}
+
+/**
+ * Which way the open side of a half pipe faces, or null for a closed tube. A half lying flat is
+ * always put down as a gutter, open side up. Halves of a bend split along the plane it bends in.
+ */
+export function openWay(piece) {
+  if (isFull(piece)) return null;
+  const q = new Quaternion().fromArray(piece.q).normalize();
+  if (piece.t === "elbow" || piece.t === "uturn") {
+    const z = new Vector3(0, 0, 1).applyQuaternion(q);
+    return Math.abs(z.y) > 0.9 ? UP.clone() : z;
+  }
+  const along = new Vector3(1, 0, 0).applyQuaternion(q);
+  const straight = piece.t === "long" || piece.t === "short";
+  return straight && Math.abs(along.y) < 0.1 ? UP.clone() : UP.clone().applyQuaternion(q);
 }
 
 /** Funnel bowl cross-section, hole to rim: [radius, height]. The rim is level with the chute edges. */
@@ -215,7 +246,7 @@ export function panelSnaps(t, c, host, point, pieces, edgeChoice = 0) {
 const AXES = [[1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, 0, -1], [0, 1, 0], [0, -1, 0]].map(V);
 
 /** Every pose of tube `t` that joins port position `p`, where `d` points into the new tube. */
-export function tubeSnaps(t, c, p, d, pieces) {
+export function tubeSnaps(t, c, p, d, pieces, full) {
   const def = PIECES[t];
   const out = [];
   const seen = new Set();
@@ -230,10 +261,11 @@ export function tubeSnaps(t, c, p, d, pieces) {
         .multiply(new Matrix4().makeBasis(dl, side, third).transpose());
       const quat = new Quaternion().setFromRotationMatrix(m).normalize();
       const pos = p.clone().sub(V(port.p).applyQuaternion(quat));
-      const piece = makePiece(t, c, pos, quat);
+      const piece = makePiece(t, c, pos, quat, full);
       if (!tubeUpright(piece) || world(piece).minY < -EPS) continue;
       const w = world(piece);
-      const sig = [...w.path.map(key)].sort().join("|");
+      const open = openWay(piece);
+      const sig = [...w.path.map(key)].sort().join("|") + (open ? key(open) : "");
       if (seen.has(sig) || clashes(piece, pieces)) continue;
       seen.add(sig);
       const other = w.ports[1 - k];
@@ -241,7 +273,8 @@ export function tubeSnaps(t, c, p, d, pieces) {
       out.push({
         piece,
         id: `t${k}${key(ax)}`,
-        score: (drop > 0.1 ? 2 : drop < -0.1 ? -2 : 0) - k * 0.1,
+        score: (drop > 0.1 ? 2 : drop < -0.1 ? -2 : 0) - k * 0.1 +
+          (open && open.y < 0.9 ? -5 : 0), // a gutter on its side holds no marble
       });
     }
   });
@@ -252,17 +285,18 @@ export function tubeSnaps(t, c, p, d, pieces) {
 export function tubeUpright(piece) {
   if (piece.t !== "slope" && piece.t !== "funnel") return true;
   const y = UP.clone().applyQuaternion(new Quaternion().fromArray(piece.q));
-  return piece.t === "funnel" ? y.y > 0.99 : Math.abs(y.y) > 0.99;
+  return y.y > 0.99;
 }
 
 /** Poses for a piece put straight on the play mat, near `pt`. */
-export function groundSnaps(t, c, pt, pieces) {
+export function groundSnaps(t, c, pt, pieces, full) {
   const X = new Vector3(1, 0, 0);
   const Z = new Vector3(0, 0, 1);
   const out = [];
+  if (isInsert(t)) return out;
   const add = (x, y, pos, id) => {
     const o = pose(x, y, x.clone().cross(y), pos);
-    const piece = makePiece(t, c, o.pos, o.quat);
+    const piece = makePiece(t, c, o.pos, o.quat, full);
     const min = world(piece).minY;
     if (min < -EPS || clashes(piece, pieces)) return;
     out.push({ piece, id, score: -out.length });
@@ -300,28 +334,41 @@ export function groundSnaps(t, c, pt, pieces) {
   const straight = t === "long" || t === "short";
   const h = t === "long" ? 1 : 0.5;
   if (straight) {
-    add(UP, X.clone().negate(), new Vector3(cx, h, cz), "g0");
+    // A tube stands up as a column; a single half is laid down as a gutter first.
+    const stand = () => {
+      const faces = full === false ? dirs : [X.clone().negate()];
+      faces.forEach((d, i) => add(UP, d, new Vector3(cx, h, cz), i ? `gu${i}` : "g0"));
+    };
+    if (full !== false) stand();
     dirs.slice(0, 2).forEach((d, i) => {
       const p = new Vector3(cx, 0.5, cz);
       if (t === "long") p.addScaledVector(d, 0.5);
       add(d, UP, p, `g${i + 1}`);
     });
+    if (full === false) stand();
   } else if (t === "slope") {
     dirs.forEach((d, i) => add(d, UP, new Vector3(cx, 1, cz).addScaledVector(d, 0.5), `g${i}`));
-  } else if (t === "elbow") {
-    dirs.forEach((d, i) => add(d, UP, new Vector3(cx, 0.5, cz), `g${i}`));
-    dirs.forEach((d, i) => add(d, UP.clone().cross(d), new Vector3(cx, 0.5, cz), `gf${i}`));
-  } else if (t === "uturn") {
-    dirs.forEach((d, i) => add(d, UP, new Vector3(cx, 1, cz).addScaledVector(d, -0.5), `g${i}`));
-    dirs.forEach((d, i) => {
-      const y = UP.clone().cross(d);
-      add(
-        d,
-        y,
-        new Vector3(cx, 0.5, cz).addScaledVector(d, -0.5).addScaledVector(y, 0.5),
-        `gf${i}`,
-      );
-    });
+  } else {
+    const upright = () =>
+      dirs.forEach((d, i) => {
+        const p = new Vector3(cx, t === "elbow" ? 0.5 : 1, cz);
+        if (t === "uturn") p.addScaledVector(d, -0.5);
+        add(d, UP, p, `g${i}`);
+        // The other half of the same upright bend.
+        if (full === false) {
+          t === "elbow" ? add(UP, d, p, `gm${i}`) : add(d, UP.clone().negate(), p, `gm${i}`);
+        }
+      });
+    const flat = () =>
+      dirs.forEach((d, i) => {
+        const y = UP.clone().cross(d);
+        const p = new Vector3(cx, 0.5, cz);
+        if (t === "uturn") p.addScaledVector(d, -0.5).addScaledVector(y, 0.5);
+        add(d, y, p, `gf${i}`);
+      });
+    if (full === false) flat();
+    upright();
+    if (full !== false) flat();
   }
   return out;
 }
@@ -331,6 +378,56 @@ export function ringAt(c, p, d) {
   const y = Math.abs(d.y) > 0.5 ? new Vector3(0, 0, -1) : UP.clone();
   const o = pose(y.clone().cross(d), y, d.clone(), p);
   return makePiece("ring", c, o.pos, o.quat);
+}
+
+// ---------- windows and doors ----------
+
+const sameSpot = (a, b) =>
+  a.p.every((v, i) => Math.abs(v - b.p[i]) < 0.05) &&
+  Math.abs(facing(a).dot(facing(b))) > 0.99;
+const facing = (p) =>
+  new Vector3(0, 0, 1).applyQuaternion(new Quaternion().fromArray(p.q).normalize());
+
+/** The clear tile an insert is clipped into. */
+export const frameOf = (insert, pieces) =>
+  pieces.find((p) => p.t === "frame" && sameSpot(p, insert));
+/** The windows and doors clipped into a clear tile. */
+export const insertsIn = (frame, pieces) =>
+  frame.t === "frame" ? pieces.filter((p) => isInsert(p.t) && sameSpot(p, frame)) : [];
+
+/** Clip an insert into a clear tile the right way up. `side` 1 faces the way the tile does. */
+export function insertOn(frame, insert, side = 1) {
+  const w = world(frame);
+  const n = w.normal.clone().multiplyScalar(side);
+  const up = w.edges.map((e) => e.dir).reduce((a, b) => (b.y > a.y + 0.01 ? b : a));
+  const o = pose(up.clone().cross(n), up, n, V(frame.p));
+  return { ...insert, ...makePiece(insert.t, insert.c, o.pos, o.quat) };
+}
+
+/** Move the windows and doors of one clear tile along with it to its new place. */
+export const carryInserts = (from, to, inserts) =>
+  inserts.map((p) => insertOn(to, p, Math.sign(facing(p).dot(facing(from)))));
+
+/** Ways to clip a window or door into a clear tile. Doors hang on the side nearer the pointer. */
+export function insertSnaps(t, c, frame, point, pieces, style = 0) {
+  const free = (piece) => !clashes(piece, pieces);
+  if (t === "window") {
+    return Array.from({ length: STYLES }, (_, i) => (style + i) % STYLES)
+      .map((s) => ({ piece: insertOn(frame, { t, c, style: s }), id: `w${s}` }))
+      .filter((s) => free(s.piece));
+  }
+  const across = insertOn(frame, { t, c });
+  const x = new Vector3(1, 0, 0).applyQuaternion(new Quaternion().fromArray(across.q));
+  const near = point.clone().sub(V(frame.p)).dot(x) > 0;
+  for (const right of [near, !near]) {
+    const found = [[1, 1], [2, 1], [0, 1], [1, -1], [2, -1]].map(([open, side]) => ({
+      // Seen from behind, left and right swap over.
+      piece: insertOn(frame, { t, c, style, open, right: side > 0 ? right : !right }, side),
+      id: `d${open}${side}`,
+    })).filter((s) => world(s.piece).minY > -EPS && free(s.piece));
+    if (found.length) return found;
+  }
+  return [];
 }
 
 // ---------- relationships ----------
@@ -380,11 +477,13 @@ function panelsClash(A, B) {
     B.edges.some((e) => pierce(e.a, e.b, A, 0.03));
 }
 
+const TUBE_REACH = 0.2; // a tile this close to the middle of a pipe would cut into its wall
 function tubePanelClash(tube, T, panel, P) {
   if (T.centre.distanceTo(P.centre) > 3.5) return false;
   const path = T.path;
+  // Overlapping spans, so a tile standing exactly on a point of the path is still crossed.
   for (let i = 1; i < path.length; i++) {
-    const hit = pierce(path[i - 1], path[i], P, -0.12);
+    const hit = pierce(path[i - 1], path[Math.min(i + 1, path.length - 1)], P, -TUBE_REACH);
     if (hit && !(PIECES[panel.t].hole && hit.distanceTo(P.centre) < 0.1)) return true;
   }
   if (tube.t === "funnel") {
@@ -419,6 +518,17 @@ export function clash(a, b) {
   const pb = isPanel(b.t);
   const A = world(a);
   const B = world(b);
+  if (isInsert(a.t) || isInsert(b.t)) {
+    if (sameSpot(a, b)) {
+      if (a.t === "frame" || b.t === "frame") return false;
+      // A pair of doors shares a tile if they hang on opposite sides.
+      return a.t !== "door" || b.t !== "door" ||
+        placement(a).pos.distanceTo(placement(b).pos) < 0.1;
+    }
+    if (isTube(a.t)) return tubePanelClash(a, A, b, B);
+    if (isTube(b.t)) return tubePanelClash(b, B, a, A);
+    return panelsClash(A, B);
+  }
   if (pa && pb) return panelsClash(A, B);
   if (pa) return tubePanelClash(b, B, a, A);
   if (pb) return tubePanelClash(a, A, b, B);
@@ -440,6 +550,7 @@ function edgesTouch(A, B) {
 }
 
 export function joined(a, b) {
+  if (isInsert(a.t) || isInsert(b.t)) return (a.t === "frame" || b.t === "frame") && sameSpot(a, b);
   const pa = isPanel(a.t);
   const pb = isPanel(b.t);
   const A = world(a);
@@ -456,6 +567,13 @@ export function joined(a, b) {
 /** Other ways a placed piece could sit where it is: same neighbour, turned or folded differently. */
 export function turnsFor(piece, others) {
   const w = world(piece);
+  if (isInsert(piece.t)) {
+    const frame = frameOf(piece, others);
+    if (!frame) return [];
+    const list = insertSnaps(piece.t, piece.c, frame, placement(piece).pos, others, piece.style);
+    return list.map((s) => s.piece);
+  }
+  const full = comesInHalves(piece.t) ? isFull(piece) : undefined;
   let fallback = [];
   // Use the first neighbour whose options include where the piece is now.
   const offer = (snaps) => {
@@ -481,16 +599,23 @@ export function turnsFor(piece, others) {
     } else if (!isPanel(piece.t)) {
       const spots = isPanel(host.t) ? [h.centre] : h.ports.map((o) => o.p);
       const port = w.ports.find((o) => spots.some((p) => p.distanceTo(o.p) < 0.05));
-      const found = offer(tubeSnaps(piece.t, piece.c, port.p, port.d.clone().negate(), others));
+      const found = offer(
+        tubeSnaps(piece.t, piece.c, port.p, port.d.clone().negate(), others, full),
+      );
       if (found) return found;
     }
   }
-  return (w.minY < 0.02 && offer(groundSnaps(piece.t, piece.c, w.centre, others))) || fallback;
+  return (w.minY < 0.02 && offer(groundSnaps(piece.t, piece.c, w.centre, others, full))) ||
+    fallback;
 }
 
 /** Same type in the same place, whichever way round a symmetric tile was described. */
 export function samePlace(a, b) {
-  const spots = (p) => (world(p).verts ?? world(p).path).map(key).sort().join("|");
+  const spots = (p) => {
+    const open = isTube(p.t) && openWay(p);
+    return (world(p).verts ?? world(p).path).map(key).sort().join("|") +
+      (open ? key(open) : "") + (p.style ?? "");
+  };
   return a.t === b.t && spots(a) === spots(b);
 }
 
@@ -526,6 +651,9 @@ function hull(pts) {
   return p.length < 3 ? p : [...half(p), ...half([...p].reverse())];
 }
 
+/** The end of a pipe lying on the mat: its middle is half a tile up, level with a ring tile. */
+const lying = (port) => port.p.y < 0.51 && Math.abs(port.d.y) < 0.1;
+
 /** Does the group's centre of mass sit over its footprint (with a little magnet grace)? */
 export function balanced(group, grace = 0.15) {
   const com = new Vector3();
@@ -536,10 +664,10 @@ export function balanced(group, grace = 0.15) {
     const mass = PIECES[p.t].area ?? PIECES[p.t].mass;
     com.addScaledVector(w.centre, mass);
     m += mass;
-    if (isPanel(p.t)) { for (const v of w.verts) if (v.y < 0.02) feet.push([v.x, v.z]); }
+    if (!isTube(p.t)) { for (const v of w.verts) if (v.y < 0.02) feet.push([v.x, v.z]); }
     else {
       for (const o of w.ports) {
-        if (o.p.y < 0.02) {
+        if (o.p.y < 0.02 || lying(o)) {
           for (const [x, z] of [[-1, -1], [1, 1], [1, -1], [-1, 1]]) {
             feet.push([o.p.x + x * 0.3, o.p.z + z * 0.3]);
           }
@@ -564,7 +692,7 @@ export function balanced(group, grace = 0.15) {
   });
 }
 
-const touchesFloor = (p) => world(p).minY < 0.02;
+const touchesFloor = (p) => world(p).minY < 0.02 || !!world(p).ports?.some(lying);
 
 /** Problems a builder would hit on the carpet. */
 export function check(pieces) {
@@ -578,13 +706,13 @@ export function check(pieces) {
   const bare = [];
   const split = []; // pipes that would come apart
   for (const p of pieces) {
-    if (isPanel(p.t)) continue;
+    if (!isTube(p.t)) continue;
     // The two halves of a full pipe only sit together: the ring tile at each end is what holds
     // them. A single half needs one only where it meets another pipe.
-    const pair = parts(p) === 2;
+    const pair = isFull(p);
     for (const o of world(p).ports) {
       const mate = pieces.some((q) =>
-        q !== p && !isPanel(q.t) && world(q).ports.some((r) => r.p.distanceTo(o.p) < 0.05)
+        q !== p && isTube(q.t) && world(q).ports.some((r) => r.p.distanceTo(o.p) < 0.05)
       );
       if ((pair || mate) && !rings.some((r) => world(r).centre.distanceTo(o.p) < 0.05)) {
         bare.push(o.p);

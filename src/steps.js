@@ -29,7 +29,9 @@ export function tally(pieces) {
     .sort((a, b) => TYPES.indexOf(a.t) - TYPES.indexOf(b.t))
     .map((g) => ({
       ...g,
-      text: `${g.n} ${colourName(g.c)} ${plural(PIECES[g.t].name.toLowerCase(), g.n)}`,
+      text: `${g.n} ${g.c === "clear" ? "" : `${colourName(g.c)} `}${
+        plural(PIECES[g.t].name.toLowerCase(), g.n)
+      }`,
     }));
 }
 
